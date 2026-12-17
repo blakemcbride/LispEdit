@@ -588,6 +588,18 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-batch-error "MARK without a name" '(A B C) '(MARK))
 (test-batch-error "US with a number" '(A B C) '(US 3 (1 3)))
 
+;; Lists that end in a dotted pair
+(test-batch-error "F fails in a dotted pair" '(A . B) 'F 'C)
+(test-edits "F in a dotted list" '(A B . C) '(F B (1 X) OK) '(A X . C))
+(test-edits "F goes on after a dotted pair"
+	    '((A . B) C) '(1 F C (1 X) OK) '((A . B) X))
+(test-edits "-n in a dotted list" '(A (B) . C) '(-1 (1 X) OK) '(A (X) . C))
+(let* ((out (make-string-output-stream))
+       (*query-io* (make-two-way-stream (make-string-input-stream "") out)))
+  (edits '(A B . C) 2 'UP 'P)
+  (test-equal "P of a dotted tail" (format nil "--- B . C )~%")
+	      (get-output-stream-string out)))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

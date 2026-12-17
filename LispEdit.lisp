@@ -182,6 +182,18 @@
 	   (SETQ ,A VAL))
       (RETURN ',A)))
 
+;; Like LENGTH and MEMBER but also for lists that end in a dotted pair.
+(DEFUN EDLENGTH (L)
+  (DO ((L L (CDR L))
+       (N 0 (1+ N)))
+      ((NLISTP L) N)))
+
+(DEFUN EDMEMB (X L)
+  (DO ((L L (CDR L)))
+      ((NLISTP L) NIL)
+    (AND (EQL X (CAR L))
+	 (RETURN L))))
+
 ;; Return the cell of PARENT that holds the element X.  CELL is the
 ;; recorded one.  It is only wrong if PARENT was changed after the edit
 ;; chain was saved by MARK, in which case we have to search for X.
@@ -190,7 +202,7 @@
 	      (EQL X (CAR CELL))
 	      (TAILP CELL PARENT))
 	 CELL)
-	(T (MEMBER X PARENT))))
+	(T (EDMEMB X PARENT))))
 
 ;; The find functions return (ctls . cells) for the expression found, or NIL.
 (DEFUN EDFIND1ST2 (A S TRC CELLS)
@@ -212,7 +224,7 @@
 (DEFUN EDFIND1ST (A S TRC CELLS)
   (PROG (TEMP CELL)
      (COND ((NLISTP S))		; nothing inside, just look after it
-	   ((SETQ TEMP (MEMBER A (CDR S)))
+	   ((SETQ TEMP (EDMEMB A (CDR S)))
 	    (RETURN (CONS (CONS TEMP TRC)
 			  (CONS TEMP CELLS))))
 	   ((SETQ TEMP
@@ -247,12 +259,15 @@
 	(*PRINT-PRETTY* PP))
     (COND (TAIL
 	   (PRINC "--- " *QUERY-IO*)
-	   (MAPC #'(LAMBDA (Y)
-		     (COND (PP (PRIN1 Y *QUERY-IO*)
-			       (PRINC "    " *QUERY-IO*))
-			   (T (PRINC Y *QUERY-IO*)
-			      (PRINC " " *QUERY-IO*))))
-		 X)
+	   (DO ((X X (CDR X)))
+	       ((NLISTP X)
+		(COND (X (PRINC ". " *QUERY-IO*)
+			 (PRIN1 X *QUERY-IO*)
+			 (PRINC " " *QUERY-IO*))))
+	     (COND (PP (PRIN1 (CAR X) *QUERY-IO*)
+		       (PRINC "    " *QUERY-IO*))
+		   (T (PRINC (CAR X) *QUERY-IO*)
+		      (PRINC " " *QUERY-IO*))))
 	   (PRINC ")" *QUERY-IO*)
 	   (TERPRI *QUERY-IO*))
 	  (T (COND (PP (PRIN1 X *QUERY-IO*)
@@ -488,7 +503,7 @@
 		   (GO EMPTY))
 		  (T (AND (< X 0)
 			  (SETQ X
-				(+ (LENGTH CL) 1 X)))
+				(+ (EDLENGTH CL) 1 X)))
 		     (SETQ X (INTH CL X))
 		     (OR (CONSP X)
 			 (GO EMPTY))
