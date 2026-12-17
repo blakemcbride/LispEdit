@@ -439,6 +439,10 @@ Notes on Common Lisp adaptation:
         marker in Common Lisp, these have been changed to (= e1 ...)
         and (=).
 
+        In SBCL, what follows a comma in a backquoted expression is a single
+        object to the editor.  It can be replaced but not searched or
+        changed inside.  In CLISP it is a list like any other.
+
         Similarly, LISPF4 used (\ atm) to go to a marked position.
         Since "\" is the escape character in Common Lisp, this has
         been changed to (/ atm).  For the same reason Interlisp's \ and \P

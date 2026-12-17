@@ -2118,12 +2118,6 @@ their value can't be written to a file:~{ ~S~}"
       (FUNCTION-PLACE FN)
     (GET SYM FNCELL)))
 
-;; Replace FROM by TO in the definition of the function FN.  Returns FN, or NIL
-;; if there is no FROM in it.
-(DEFUN CHANGENAME (FN FROM TO)
-  (COND ((EDCONTAINS FROM (CDR (FUNCTION-SOURCE FN)))
-	 (EDITF1 FN (LIST (LIST 'R FROM TO))))))
-
 ;; True if an element of X at any depth, or an atom after a dot, matches PAT
 (DEFUN EDCONTAINS (PAT X)
   (DO ((X X (CDR X)))
@@ -2133,6 +2127,17 @@ their value can't be written to a file:~{ ~S~}"
     (AND (OR (EDMATCH PAT (CAR X))
 	     (EDCONTAINS PAT (CAR X)))
 	 (RETURN T))))
+
+;; Replace FROM by TO in the definition of the function FN.  Returns FN, or NIL
+;; if there is no FROM in it.
+(DEFUN CHANGENAME (FN FROM TO)
+  (COND ((EDCONTAINS FROM (CDR (FUNCTION-SOURCE FN)))
+	 (EDITF1 FN (LIST (LIST 'R FROM TO))))))
+
+;; A pattern for any of ATOMS
+(DEFUN ANY-OF (ATOMS)
+  (CONS '*ANY* (COND ((LISTP ATOMS) ATOMS)
+		     (T (LIST ATOMS)))))
 
 ;; Return the functions and macros of the package PKG in whose source one of
 ;; ATOMS occurs.  ATOMS is an atom or a list of them; they may contain $.
@@ -2146,11 +2151,6 @@ their value can't be written to a file:~{ ~S~}"
 	       (AND (EDCONTAINS PAT (CDR (FUNCTION-SOURCE FN)))
 		    (PUSHNEW FN FNS :TEST #'EQUAL))))))
     (SORT FNS #'STRING< :KEY #'PRIN1-TO-STRING)))
-
-;; A pattern for any of ATOMS
-(DEFUN ANY-OF (ATOMS)
-  (CONS '*ANY* (COND ((LISTP ATOMS) ATOMS)
-		     (T (LIST ATOMS)))))
 
 ;; Edit all of the functions that FINDCALLERS finds with the list of commands
 ;; COMS.  If it is NIL, show each place and let the user give commands there.
