@@ -2205,6 +2205,111 @@ second line"))
 (delete-file *record-file*)
 
 ;;; ============================================================
+;;; 64. EDITD
+;;; ============================================================
+(format t "~%--- EDITD ---~%")
+
+(forget-record)
+(write-record-file "
+(defpackage \"LISPEDIT-TEST-REC\" (:use \"COMMON-LISP\"))
+(in-package \"LISPEDIT-TEST-REC\")
+(defstruct pt x ; across
+  y)
+(defstruct (pt3 (:include pt)) z)
+(defun sum (p) (+ (pt-x p) (pt-y p)))
+(defun unrelated () 1)
+(defclass shape () ((n :initarg :n)))
+(defgeneric area (s))
+(defmethod area ((s shape)) 1)
+(defmethod area ((s pt)) (pt-y s))
+(defmethod area :around ((s pt)) (call-next-method))
+(defvar *v* 1)
+(defvar *dup* 2)
+(deftype *dup* () 'integer)
+(defmacro mac (x) x)
+")
+(load *record-file*)
+
+(cl:defun say-record (string &optional (input ""))
+  "Evaluate STRING in the test package with INPUT at the terminal.  Returns the output."
+  (let* ((out (make-string-output-stream))
+	 (*query-io* (make-two-way-stream (make-string-input-stream input) out)))
+    (in-record string)
+    (get-output-stream-string out)))
+
+(in-record "(defvar *shape* (make-instance 'shape :n 1))")
+(say-record "(lispedit:editd shape '(4 (n (size :initform 7))) 'lispedit::ok)")
+(test-equal "Edit a class" '(7 7)
+	    (in-record "(list (slot-value (make-instance 'shape) 'size) (slot-value *shape* 'size))"))
+(test-equal "The new class is saved" t
+	    (in-order (saved-text) "DEFCLASS SHAPE" ":INITFORM 7" "DEFGENERIC"))
+(test-equal "Edit one method" '(2 5)
+	    (progn (say-record "(lispedit:editd (defmethod area (shape)) '(4 2) 'lispedit::ok)")
+		   (in-record "(list (area *shape*) (area (make-pt :y 5)))")))
+(test-equal "Edit a method with a qualifier" '(5)
+	    (progn (say-record "(lispedit:editd (defmethod area :around (pt)) '(5 (list (call-next-method))) 'lispedit::ok)")
+		   (in-record "(area (make-pt :y 5))")))
+(test-equal "Choose one of several" t
+	    (in-order (say-record "(lispedit:editd area)" (format nil "2~%P OK "))
+		      "1  (DEFGENERIC" "2  (DEFMETHOD" "3  (DEFMETHOD" "4  (DEFMETHOD"
+		      "WHICH ONE?" "DEFMETHOD"))
+(test-equal "Or none" t
+	    (in-order (say-record "(lispedit:editd area)" (format nil "9~%")) "NOT EDITED"))
+(test-equal "The kind tells which" t
+	    (progn (say-record "(lispedit:editd (defvar *dup*) '(3 8) 'lispedit::ok)")
+		   (eql 8 (in-record "*dup*"))))
+(test-equal "Unknown definition" t
+	    (in-order (say-record "(lispedit:editd nothing)") "NO RECORDED DEFINITION"))
+
+(test-equal "Editing a variable sets it if its value was changed" '(1 (5) nil)
+	    (list (progn (say-record "(lispedit:editd *v* '(n \"doc\") 'lispedit::ok)")
+			 (in-record "(prog1 *v* (setq *v* '(5)))"))
+		  (progn (say-record "(lispedit:editd *v* '(4 \"other\") 'lispedit::ok)")
+			 (in-record "*v*"))
+		  (progn (say-record "(lispedit:editd *v* '(3 nil) 'lispedit::ok)")
+			 (in-record "*v*"))))
+(test-equal "It is still a DEFVAR" t (in-order (saved-text) "(DEFVAR *V* NIL \"other\")"))
+(test-equal "Functions are edited as by EDITF" 3
+	    (progn (say-record "(lispedit:editd unrelated '(3 3) 'lispedit::ok)")
+		   (in-record "(unrelated)")))
+
+;; Structures
+(let ((text (say-record "(lispedit:editd pt '(-3 color) 'lispedit::ok)" (format nil "y~%y~%y~%y~%"))))
+  (test-equal "What uses a structure is defined again" t
+	      (in-order text "PT3" "SUM" "AREA" "AREA"))
+  (test-equal "But nothing else" nil (search "UNRELATED" text)))
+(test-equal "Edit a structure" '(3 (9) 4 red)
+	    (sublis (list (cons (in-record "'red") 'red))
+		    (in-record "(list (sum (make-pt :x 1 :y 2)) (area (make-pt :y 9))
+                                      (pt3-z (make-pt3 :z 4)) (pt-color (make-pt3 :color 'red)))")))
+(test-equal "Its comments are kept" t
+	    (in-order (saved-text) "(DEFSTRUCT PT" "COLOR" "X" "; across" "Y)"))
+
+;; What can't be a definition
+(test-equal "An error keeps the old definition" t
+	    (in-order (say-record "(lispedit:editd *v* '(3 (car 5)) 'lispedit::ok)")
+		      "ERROR" "EDIT SAVED"))
+(test-equal "And not a definition" t
+	    (in-order (say-record "(lispedit:editd shape '(1 foo) 'lispedit::ok)")
+		      "NOT A DEFINITION" "EDIT SAVED"))
+(test-equal "Both are unchanged" t
+	    (in-order (saved-text) "DEFCLASS SHAPE" "(DEFVAR *V* NIL"))
+(say-record "(lispedit:editd *v* '(3 6) 'lispedit::ok)")
+(test-equal "The edit goes on from the saved one" 6 (in-record "*v*"))
+
+(test-equal "Another name makes another definition" t
+	    (in-order (say-record "(lispedit:editd (defmethod area (shape)) '(3 ((s integer))) 'lispedit::ok)")
+		      "NEW DEFINITION"))
+(test-equal "Both methods are there" '(2 2)
+	    (in-record "(list (area *shape*) (area 1))"))
+(test-equal "DELDEF of one method" '(2 gone)
+	    (progn (in-record "(lispedit:deldef '(defmethod area (integer)))")
+		   (list (in-record "(area *shape*)")
+			 (handler-case (in-record "(area 1)")
+			   (error () 'gone)))))
+(delete-file *record-file*)
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

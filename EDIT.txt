@@ -35,6 +35,10 @@ Several edit functions are implemented:
 	                      If there is an error in one, go on with the next.
 	                      Value = NIL.
 
+	(EDITD d c1 ...)      edit a whole definition: a structure, class,
+	                      method, type, variable, etc.  See Definitions.
+	                      Value = d.
+
 fn may also be (SETF name).
 Do not quote fn, v or s (except the s of EDITS, which is evaluated).
 
@@ -445,14 +449,43 @@ Utility functions:
 	                 loaded, such as calls of functions or of your own
 	                 defining macros, are lost without a warning.
 
-	(DELDEF name)    Forget the definitions of name, so that MAKEFILE
-	                 does not write them.  Functions and variables are
-	                 made undefined.  Value = name, or NIL if there were
-	                 none.
+	(DELDEF d)       Forget the definitions d, so that MAKEFILE does not
+	                 write them.  d is as for EDITD, but is evaluated,
+	                 and a name means all of its definitions.  Functions,
+	                 methods and variables are made undefined.  Value =
+	                 d, or NIL if there were none.
 
 	(SAVE-IMAGE fname)
 	                 Save the current Lisp image to a file.
 	                 Supported on SBCL, CLISP, and CCL.
+
+Definitions:
+
+	EDITD edits the whole form, e.g. (DEFSTRUCT PT X Y), of anything that
+	LOAD, or a definer after USE-LISPEDIT, has recorded.  d is one of
+	these, not quoted:
+
+	name             If there are several definitions of name, such as
+	                 the methods of a function, the editor lists them
+	                 and asks for the number of one.
+	(DEFSTRUCT name) Only a definition of this kind.  Also DEFCLASS,
+	                 DEFVAR, DEFMETHOD, and so on.
+	(DEFMETHOD name qualifier (class ...))
+	                 One method, e.g. (DEFMETHOD AREA (SHAPE)).
+
+	Functions and macros are edited as by EDITF.  For the others:
+
+	- OK evaluates the new form.  If there is an error, the old
+	  definition is kept, and the edit is saved as by SAVE.
+	- If the new form defines something else, for example because the name
+	  or the class of a method was changed, the old definition is kept
+	  too.  Use DELDEF to remove it.
+	- A variable gets a new value if its value in the form was changed,
+	  even with DEFVAR.
+	- When a structure was changed, recorded structures, functions and
+	  methods that use it are defined again.  SBCL may ask if you want to
+	  define it anyway.  If so, its existing instances can't be used any
+	  more.
 
 Comments:
 

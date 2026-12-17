@@ -25,6 +25,7 @@ All code lives in the `LISPEDIT` package which shadows `DEFUN`, `DEFMACRO`, and 
 - **`EDITF`/`EDITV`/`EDITP`**: Entry points for editing functions, variables, and property lists (macros wrapping `EDITS`)
 - **`*DEFINITIONS*`**: Record of all top-level definitions (`EDDEF`), filled by `RECORD-DEFINITION` (from `DEFUN`/`DEFMACRO` and the macros in package `LISPEDIT-DEFINERS`) and by `LOAD`. The `LISPEDIT` package itself is not recorded
 - **Comments**: In stored source a comment is `(* "text")` (end of line) or `(** "text")` (own line). `LOAD` makes them, `CODE-OF` removes them before evaluation, and `SOURCE-TEXT` prints them as `;`. `*COMMENTS*` is `NIL` for a definition whose data only looks like comments
+- **`EDITD`**: Edits any recorded definition (`EDDEF`) as a whole form. `REDEFINE` evaluates and records the result
 - **`MAKEFILE`**: Writes a package (`DEFPACKAGE`, then its recorded definitions in order) to a loadable text file
 - **`SAVE-IMAGE`**: Platform-conditional macro for saving Lisp images (SBCL/CLISP/CCL)
 
@@ -47,4 +48,4 @@ The older way, a `shadowing-import` of `DEFUN`, `DEFMACRO` and `LOAD` followed b
 
 ## Exported Symbols
 
-`DEFUN`, `DEFMACRO`, `EDITF`, `EDITV`, `EDITP`, `EDITS`, `LOAD`, `MAKEFILE`, `SAVE-IMAGE`, `CEXPR`, `FINDCALLERS`, `EDITCALLERS`, `EDIT4E`, `EDITFINDP`, `ESUBST`, `CHANGENAME`, `EDITE`, `EDITL`, `EDITFNS`, `USE-LISPEDIT`, `DELDEF`
+`DEFUN`, `DEFMACRO`, `EDITF`, `EDITV`, `EDITP`, `EDITS`, `LOAD`, `MAKEFILE`, `SAVE-IMAGE`, `CEXPR`, `FINDCALLERS`, `EDITCALLERS`, `EDIT4E`, `EDITFINDP`, `ESUBST`, `CHANGENAME`, `EDITE`, `EDITL`, `EDITFNS`, `USE-LISPEDIT`, `DELDEF`, `EDITD`

@@ -36,7 +36,8 @@
 	   "EDITL"
 	   "EDITFNS"
 	   "USE-LISPEDIT"
-	   "DELDEF"))
+	   "DELDEF"
+	   "EDITD"))
 
 ;; DEFVAR, DEFSTRUCT and so on that record what they define.  They are in a
 ;; package of their own so that (USE-PACKAGE "LISPEDIT") has no more name
@@ -369,16 +370,15 @@
 ;; Return the state to continue with, or NIL.  It is the one saved on SYM under
 ;; PROPERTY, or else the one kept by OK.  It is only used if what is to be
 ;; edited is still the same.
-(DEFUN EDSAVED (SYM PROPERTY NOW MSG)
-  (LET ((SAVED (GET SYM PROPERTY)))
-    (COND ((NULL SAVED)
-	   (EDRECALL SYM PROPERTY NOW))
-	  ((EQUAL (EDIN (CAR SAVED)) (EDIN NOW))
-	   (CDR SAVED))
-	  (T (PRINC MSG *QUERY-IO*)
-	     (PRINC " - SAVED EDIT IGNORED" *QUERY-IO*)
-	     (TERPRI *QUERY-IO*)
-	     (EDRECALL SYM PROPERTY NOW)))))
+(DEFUN EDSAVED (SYM PROPERTY NOW MSG &OPTIONAL (SAVED (GET SYM PROPERTY)))
+  (COND ((NULL SAVED)
+	 (EDRECALL SYM PROPERTY NOW))
+	((EQUAL (EDIN (CAR SAVED)) (EDIN NOW))
+	 (CDR SAVED))
+	(T (PRINC MSG *QUERY-IO*)
+	   (PRINC " - SAVED EDIT IGNORED" *QUERY-IO*)
+	   (TERPRI *QUERY-IO*)
+	   (EDRECALL SYM PROPERTY NOW))))
 
 ;; See EDITS
 (DEFVAR *EDSTATE-BOX* NIL)
@@ -2659,6 +2659,7 @@
   CODE			; without
   LITERAL		; true if FORM only has lists that look like comments
   FIRST LAST
+  SAVED			; the edit saved by EDITD
   LEAD AFTER)		; text of comments before and after it, or NIL
 
 (DEFVAR *DEFINITIONS* (MAKE-HASH-TABLE :TEST 'EQUAL))
@@ -2683,7 +2684,7 @@
   (DO ((L (CDDR FORM) (CDR L))
        (QUALIFIERS NIL (CONS (CAR L) QUALIFIERS)))
       ((LISTP (CAR L))
-       (LIST QUALIFIERS
+       (LIST (REVERSE QUALIFIERS)
 	     (MAPCAR #'(LAMBDA (P)
 			 (COND ((CONSP P) (CADR P))
 			       (T T)))
@@ -2943,29 +2944,6 @@
     (SHADOWING-IMPORT SYMS PKG)
     (USE-PACKAGE "LISPEDIT" PKG)))
 
-;; Forget all definitions of NAME, so that MAKEFILE does not write them.  A
-;; function or variable is also made undefined.  Returns NAME, or NIL if
-;; there are none.
-(DEFUN DELDEF (NAME)
-  (LET ((FOUND NIL))
-    (MAPHASH #'(LAMBDA (KEY D)
-		 (AND (EQUAL NAME (EDDEF-NAME D))
-		      (NOT (EQ (EDDEF-KIND D) 'DECLAIM))
-		      (PUSH (CONS KEY (EDDEF-KIND D)) FOUND)))
-	     *DEFINITIONS*)
-    (DOLIST (F FOUND)
-      (REMHASH (CAR F) *DEFINITIONS*)
-      (CASE (CDR F)
-	(FUNCTION
-	 (MULTIPLE-VALUE-BIND (SYM FNCELL)
-	     (FUNCTION-PLACE NAME)
-	   (REMPROP SYM FNCELL))
-	 (FMAKUNBOUND NAME))
-	(VARIABLE
-	 (OR (CONSTANTP NAME)
-	     (MAKUNBOUND NAME)))))
-    (AND FOUND NAME)))
-
 ;; The symbol to write for the definer STANDARD in the package PKG: what the
 ;; name means there, if that is one of ours or the standard one.
 (DEFUN DEFINER-IN (STANDARD PKG)
@@ -3110,6 +3088,229 @@
 	  ((STRING= (CAR FORM) 'DEFSTRUCT)
 	   (STRUCT-FUNCTIONS D #'(LAMBDA (FN) (PUSH FN FNS)))))
     FNS))
+
+;; The recorded definitions that SPEC means, in order.  It is a name, or a list
+;; that starts like the definition: (DEFSTRUCT name), (DEFMETHOD name), or
+;; (DEFMETHOD name qualifier ... (class ...)) for a single method.
+(DEFUN FIND-DEFINITIONS (SPEC)
+  (LET* ((KIND (DEFINER-KIND SPEC))
+	 (KEY (COND ((EQ KIND 'DECLAIM) (DEFINITION-KEY SPEC))
+		    ((AND (EQ KIND 'METHOD) (CDDR SPEC))
+		     (LIST KIND (CADR SPEC)
+			   (BUTLAST (CDDR SPEC))
+			   (CAR (LAST SPEC))))))
+	 (NAME (COND (KIND (CADR SPEC))
+		     (T SPEC)))
+	 (FOUND NIL))
+    (MAPHASH #'(LAMBDA (K D)
+		 (AND (COND (KEY (EQUAL K KEY))
+			    (T (AND (EQUAL NAME (EDDEF-NAME D))
+				    (NOT (EQ (EDDEF-KIND D) 'DECLAIM))
+				    (OR (NULL KIND)
+					(EQ KIND (EDDEF-KIND D))))))
+		      (PUSH D FOUND)))
+	     *DEFINITIONS*)
+    (SORT FOUND #'< :KEY #'EDDEF-FIRST)))
+
+;; A list for FIND-DEFINITIONS that means only D
+(DEFUN DEFINITION-SPEC (D)
+  (LET ((CODE (EDDEF-CODE D)))
+    (CASE (EDDEF-KIND D)
+      (DECLAIM CODE)
+      (METHOD (LET ((KEY (METHOD-KEY CODE)))
+		(APPEND (LIST (CAR CODE) (CADR CODE)) (CAR KEY) (CDR KEY))))
+      (T (LIST (CAR CODE) (EDDEF-NAME D))))))
+
+;; Make the method D undefined
+(DEFUN UNDEFINE-METHOD (D)
+  (LET ((KEY (METHOD-KEY (EDDEF-CODE D)))
+	(NAME (EDDEF-NAME D)))
+    (AND (FBOUNDP NAME)
+	 (TYPEP (FDEFINITION NAME) 'GENERIC-FUNCTION)
+	 (LET ((M (IGNORE-ERRORS
+		   (FIND-METHOD (FDEFINITION NAME) (CAR KEY)
+				(MAPCAR #'(LAMBDA (S)
+					    (COND ((CONSP S)
+						   (LIST 'EQL (EVAL (CADR S))))
+						  (T (FIND-CLASS S))))
+					(CADR KEY))
+				NIL))))
+	   (AND M
+		(REMOVE-METHOD (FDEFINITION NAME) M))))))
+
+;; Forget the definitions that SPEC means, so that MAKEFILE does not write
+;; them.  Functions, methods and variables are also made undefined.  Returns
+;; SPEC, or NIL if there are none.
+(DEFUN DELDEF (SPEC)
+  (LET ((FOUND (FIND-DEFINITIONS SPEC)))
+    (DOLIST (D FOUND)
+      (LET ((NAME (EDDEF-NAME D)))
+	(REMHASH (DEFINITION-KEY (EDDEF-CODE D)) *DEFINITIONS*)
+	(CASE (EDDEF-KIND D)
+	  (METHOD (UNDEFINE-METHOD D))
+	  (FUNCTION
+	   (MULTIPLE-VALUE-BIND (SYM FNCELL)
+	       (FUNCTION-PLACE NAME)
+	     (REMPROP SYM FNCELL))
+	   (FMAKUNBOUND NAME))
+	  (VARIABLE
+	   (OR (CONSTANTP NAME)
+	       (MAKUNBOUND NAME))))))
+    (AND FOUND SPEC)))
+
+(DEFUN EDSAY (&REST PARTS)
+  (DOLIST (P PARTS)
+    (PRINC P *QUERY-IO*))
+  (TERPRI *QUERY-IO*))
+
+;; Let the user choose one of the definitions DS.  Returns NIL if none is chosen.
+(DEFUN CHOOSE-DEFINITION (DS)
+  (COND ((NULL (CDR DS)) (CAR DS))
+	(T (LET ((N 0))
+	     (DOLIST (D DS)
+	       (FORMAT *QUERY-IO* "~D  ~S~%" (INCF N) (DEFINITION-SPEC D)))
+	     (PRINC "WHICH ONE? " *QUERY-IO*)
+	     (FINISH-OUTPUT *QUERY-IO*)
+	     (LET ((ANSWER (READ *QUERY-IO*)))
+	       (AND (INTEGERP ANSWER)
+		    (<= 1 ANSWER N)
+		    (NTH (1- ANSWER) DS)))))))
+
+;; Evaluate the definition FORM.  If that signals an error that can be
+;; continued, such as for a changed structure in SBCL, ask.  Returns true, or NIL
+;; if there was an error.
+(DEFUN EVAL-DEFINITION (FORM)
+  (LET ((OUTER (COMPUTE-RESTARTS)))
+    (BLOCK NIL
+      (HANDLER-BIND
+	  ((ERROR #'(LAMBDA (C)
+		      (LET ((R (FIND-RESTART 'CONTINUE C)))
+			(EDSAY "ERROR: " C)
+			(COND ((AND R
+				    (NOT (MEMBER R OUTER))
+				    (Y-OR-N-P "DEFINE IT ANYWAY?"))
+			       (INVOKE-RESTART R))
+			      (T (RETURN NIL)))))))
+	(EVAL FORM)
+	T))))
+
+;; The definitions that use the structure D: structures that include it, and
+;; functions and methods in which it, or a function made by it, occurs.
+(DEFUN STRUCT-USERS (D)
+  (LET ((NAMES (CONS (EDDEF-NAME D) (IMPLIED-FUNCTIONS D)))
+	(USERS NIL)
+	(ALL NIL))
+    (MAPHASH #'(LAMBDA (KEY U)
+		 (DECLARE (IGNORE KEY))
+		 (PUSH U ALL))
+	     *DEFINITIONS*)
+    (DOLIST (U (SORT ALL #'< :KEY #'EDDEF-FIRST))
+      (LET ((CODE (EDDEF-CODE U)))
+	(COND ((EQ U D))
+	      ((STRING= (CAR CODE) 'DEFSTRUCT)
+	       (COND ((AND (CONSP (CADR CODE))
+			   (MEMBER-IF #'(LAMBDA (O)
+					  (AND (CONSP O)
+					       (EQ (CAR O) :INCLUDE)
+					       (MEMBER (CADR O) NAMES)))
+				      (CDADR CODE)))
+		      (PUSH U USERS)
+		      (SETQ NAMES (APPEND (LIST (EDDEF-NAME U))
+					  (IMPLIED-FUNCTIONS U)
+					  NAMES)))))
+	      ((AND (MEMBER (EDDEF-KIND U) '(FUNCTION METHOD))
+		    (INTERSECTION NAMES (SYMBOLS-IN (CDR CODE))))
+	       (PUSH U USERS)))))
+    (NREVERSE USERS)))
+
+;; Evaluate the definition D again, because compiled code may depend on
+;; something that has changed.
+(DEFUN DEFINE-AGAIN (D)
+  (LET* ((*PACKAGE* (EDDEF-PACKAGE D))
+	 (*COMMENTS* (NOT (EDDEF-LITERAL D)))
+	 (FORM (CODE-OF (DEFINITION-FORM D))))
+    (COND (FORM
+	   (EDSAY "DEFINED AGAIN: " (PRIN1-TO-STRING (DEFINITION-SPEC D)))
+	   (EVAL-DEFINITION
+	    (CONS (FIND-SYMBOL (SYMBOL-NAME (CAR FORM)) "COMMON-LISP")
+		  (CDR FORM)))))))
+
+;; Make the form NEW, which is the result of editing the definition D, the
+;; definition.  Returns NIL if that is not possible.
+(DEFUN REDEFINE (D NEW)
+  (LET* ((*PACKAGE* (EDDEF-PACKAGE D))
+	 (OLD (EDDEF-CODE D))
+	 (KIND (DEFINER-KIND NEW))
+	 (FORM (AND KIND
+		    (CONS (FIND-SYMBOL (SYMBOL-NAME (CAR NEW)) "COMMON-LISP")
+			  (CDR NEW))))
+	 (CODE (CODE-OF FORM))
+	 (NAME (AND KIND
+		    (CONSP (CDR CODE))
+		    (DEFINED-NAME CODE))))
+    (COND ((NOT (OR (EQ KIND 'DECLAIM)
+		    (AND NAME (SYMBOLP NAME))
+		    (AND (CONSP NAME)
+			 (EQ (CAR NAME) 'SETF)
+			 (CONSP (CDR NAME))
+			 (SYMBOLP (CADR NAME)))))
+	   (EDSAY "NOT A DEFINITION")
+	   NIL)
+	  ((NOT (EVAL-DEFINITION
+		 ;; DEFVAR would not change the value
+		 (COND ((AND (EQ (CAR CODE) 'DEFVAR)
+			     (CDDR CODE)
+			     (NOT (SAME-CODE (CADDR CODE) (CADDR OLD))))
+			(CONS 'DEFPARAMETER (CDR CODE)))
+		       (T CODE))))
+	   NIL)
+	  (T (OR (EQUAL (DEFINITION-KEY CODE) (DEFINITION-KEY OLD))
+		 (EDSAY "THIS IS A NEW DEFINITION - THE OLD ONE IS KEPT"))
+	     (LET ((USERS (AND (EQ (CAR CODE) 'DEFSTRUCT)
+			       (NOT (SAME-CODE (CDR CODE) (CDR OLD)))
+			       (STRUCT-USERS D))))
+	       (RECORD-STANDARD FORM)
+	       (MAPC #'DEFINE-AGAIN USERS))
+	     T))))
+
+(DEFUN EDITDEF (D COMMANDS)
+  (LET ((KEY (DEFINITION-KEY (EDDEF-CODE D)))
+	(FORM (EDDEF-FORM D))
+	(*COMMENTS* (NOT (EDDEF-LITERAL D))))
+    ;; The comments before it can't be edited
+    (AND (NULL COMMANDS)
+	 (EDDEF-LEAD D)
+	 (PRINC (EDDEF-LEAD D) *QUERY-IO*))
+    (MULTIPLE-VALUE-BIND (RESULT EXIT-TYPE STATE)
+	(EDSESSION FORM
+		   (EDSAVED KEY 'DEFINITION-EDIT-SAVE FORM "DEFINITION HAS CHANGED"
+			    (EDDEF-SAVED D))
+		   COMMANDS)
+      (COND ((AND (EQ EXIT-TYPE 'OK)
+		  (NOT (REDEFINE D RESULT)))
+	     (EDSAY "EDIT SAVED, DEFINITION NOT CHANGED")
+	     (SETQ EXIT-TYPE 'SAVE)))
+      (CASE EXIT-TYPE
+	(OK (SETF (EDDEF-SAVED D) NIL)
+	    (EDREMEMBER KEY 'DEFINITION-EDIT-SAVE STATE))
+	(SAVE (SETF (EDDEF-SAVED D) (CONS FORM STATE)))))))
+
+;; Edit the definition of something that was recorded.  See FIND-DEFINITIONS
+;; for SPEC.
+(DEFMACRO EDITD (SPEC &REST L)
+  `(EDITD1 ',SPEC (LIST ,@L)))
+
+(DEFUN EDITD1 (SPEC COMMANDS)
+  (LET* ((DS (FIND-DEFINITIONS SPEC))
+	 (D (CHOOSE-DEFINITION DS)))
+    (COND ((NULL DS)
+	   (EDSAY "NO RECORDED DEFINITION"))
+	  ((NULL D)
+	   (EDSAY "NOT EDITED"))
+	  ((MEMBER (CAR (EDDEF-CODE D)) '(DEFUN DEFMACRO) :TEST #'STRING=)
+	   (EDITF1 (EDDEF-NAME D) COMMANDS))
+	  (T (EDITDEF D COMMANDS)))
+    SPEC))
 
 ;; The names of the symbols in SYMS, in order
 (DEFUN SORTED-NAMES (SYMS)

@@ -35,7 +35,8 @@ So, for example, a function named MyFun may be edited as follows:
 
     (EDITF MyFun)
 
-You should not quote the function name.  A complete reference manual
+You should not quote the function name.  EDITD does the same for the
+definitions of structures, classes, methods, types, etc.  A complete reference manual
 for the editor is contained in the file named EDIT.txt
 
 There is also a function named MAKEFILE.  It writes a package, with all
@@ -45,9 +46,8 @@ Comments in files read with that LOAD are kept, and can be edited.
 
 FUTURE
 
-Structures, classes, methods, types, etc. are recorded and saved, but
-only functions, macros, variables, and property lists can be edited so
-far.
+The system does not yet keep track of what has changed since the last
+MAKEFILE.
 
 I suppose currently the real value in this package is the structure
 editor.  That is pretty complete and useful.  Much of the rest of the
