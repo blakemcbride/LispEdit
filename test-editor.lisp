@@ -446,6 +446,12 @@
   (test-equal "P of a NIL element" (format nil "NIL~%")
 	      (get-output-stream-string out)))
 
+;; Marks
+(test-edits "NX does not change a saved mark"
+	    '(A B C D) '(2 UP (MARK M) NX (/ M) (1 X) OK) '(A X C D))
+(test-edits "A mark survives deletion of the first element"
+	    '(A B C) '(2 (MARK M) ! (1) (/ M) (= X) OK) '(X C))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

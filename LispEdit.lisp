@@ -462,7 +462,8 @@
 		(NX (COND ((EDTAILP)
 			   (COND ((CDR CL)
 				  (SETQ CL (CDR CL))
-				  (RPLACA CTLS CL))
+				  ;; CTLS may be saved by MARK, so don't modify it
+				  (SETQ CTLS (CONS CL (CDR CTLS))))
 				 (T (EDMSG "NO NEXT EXPRESSION"))))
 			  (T (LET ((NXT (CDR (MEMBER CL (CADR CTLS)))))
 			       (COND ((CONSP NXT)
