@@ -852,6 +852,28 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-batch-error "BK at the top level" '(A B C) 'BK)
 
 ;;; ============================================================
+;;; 33. DELETE
+;;; ============================================================
+(format t "~%--- DELETE ---~%")
+
+(test-edits "DELETE" '(A (B C) D) '(2 DELETE OK) '(A D))
+(test-edits "DELETE leaves the next expression first"
+	    '(A (B C) D) '(2 DELETE (1 X) OK) '(A X))
+(test-edits "DELETE the last element" '(A B C) '(3 DELETE OK) '(A B))
+(test-edits "DELETE the last element leaves the one before it first"
+	    '(A B C) '(3 DELETE (1 X) OK) '(A X))
+(test-edits "DELETE the second of two" '(A B) '(2 DELETE (1 X) OK) '(X))
+(test-edits "DELETE the only element leaves NIL"
+	    '(A (B) C) '(2 1 DELETE OK) '(A NIL C))
+(test-edits "(=) of the only element leaves NIL"
+	    '(COND ((MEMB X Y)) (T Y)) '(F MEMB DELETE OK) '(COND NIL (T Y)))
+(test-edits "DELETE after F of an atom" '(A B C D) '(F C DELETE OK) '(A B D))
+(test-batch-error "DELETE the only element of the top level" '(A) 1 'DELETE)
+(test-batch-error "DELETE at the top level" '(A B) 'DELETE)
+(test-edits "UNDO of DELETE" '(A (B) C) '(2 1 DELETE UNDO (= X) OK) '(A (X) C))
+(test-edits "UNDO of DELETE at the end" '(A B C) '(3 DELETE UNDO (= X) OK) '(A B X))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

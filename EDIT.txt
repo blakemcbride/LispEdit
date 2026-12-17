@@ -104,7 +104,9 @@ Expression editing:
 
   Deletions:
         (n)              n >= 1 deletes the n'th expression of cexpr
-	(=)              Delete the current expression.
+	(=)              Delete the current expression.  If it is the only
+	                 element of a list, that list becomes NIL.
+	DELETE           Same as (=)
 
   Global editing:
 
