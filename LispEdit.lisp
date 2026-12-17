@@ -228,6 +228,13 @@ their value can't be written to a file:~{ ~S~}"
        (EDRUN ,COMS (CONS CTLS CELLS) ,MODE))
      (GO SUBDONE)))
 
+;; Finish the current command by a big jump to the chain FORM.
+(DEFMACRO EDJUMP (FORM)
+  `(PROGN
+     (SETQ NEW ,FORM)
+     (EDLEAVE CHAIN)
+     (GO SETCHAIN)))
+
 ;; The edit chain is held in two parallel lists, innermost link first.
 ;; CTLS holds the expressions; CL is always its CAR.  CELLS holds, for
 ;; each link, the cons cell of the next higher expression where the link
@@ -674,7 +681,9 @@ their value can't be written to a file:~{ ~S~}"
 		 (*EDLOG* NIL)
 		 (*EDUNDO* NIL)
 		 (*EDDEPTH* 0)
-		 (*EDINTERACTIVE* (NULL EDCOM)))
+		 (*EDINTERACTIVE* (NULL EDCOM))
+		 (*EDUNFIND* NIL)
+		 (*EDPRINTED* NIL))
 	     (MULTIPLE-VALUE-BIND (STATUS CHAIN MSG)
 		 (EDRUN EDCOM (CONS (LIST S) (LIST NIL)) 'TOP)
 	       (DECLARE (IGNORE CHAIN))
@@ -698,6 +707,21 @@ their value can't be written to a file:~{ ~S~}"
 	   (EDFAIL MSG))
 	  ;; OK, STOP or SAVE
 	  (T (EDFAIL "ILLEGAL COMMAND")))))
+
+;; The place that / goes back to: the chain before the last big jump.
+(DEFVAR *EDUNFIND* NIL)
+
+;; The chains at the last two different places where something was printed
+(DEFVAR *EDPRINTED* NIL)
+
+;; The search for PAT has found CHAIN, or NIL.  Return the new chain.
+(DEFUN EDFOUND (PAT CHAIN)
+  (COND ((NULL CHAIN)
+	 (EDFAIL "NOT FOUND"))
+	(T (EDMATCH PAT (CAAR CHAIN) #'EDSHOW)
+	   (COND ((ATOM (CAAR CHAIN))
+		  (EDGO '(UP) CHAIN 'BUILTIN))
+		 (T CHAIN)))))
 
 ;; A location specification is a list of commands.  In it, anything that is
 ;; not a command is searched for as if it were preceded by F.
@@ -734,6 +758,9 @@ their value can't be written to a file:~{ ~S~}"
 ;; expression is the top level, so that it can't be left.
 (DEFUN EDWITHIN (LOCATE SPEC CHAIN)
   (LET* ((TOP (CAAR CHAIN))
+	 ;; chains that start there are of no use outside
+	 (*EDUNFIND* *EDUNFIND*)
+	 (*EDPRINTED* *EDPRINTED*)
 	 (NEW (FUNCALL LOCATE
 		       SPEC
 		       (CONS (LIST TOP) (LIST NIL)))))
@@ -798,7 +825,8 @@ their value can't be written to a file:~{ ~S~}"
 		   'BUILTIN)))
     (COND ((NULL SPEC)
 	   NEW)
-	  (T (EDVALID CHAIN)))))
+	  (T (EDLEAVE NEW)
+	     (EDVALID CHAIN)))))
 
 ;; L is (e1 ... BEFORE . location), or AFTER or FOR
 (DEFUN EDINSERT (L CHAIN)
@@ -849,6 +877,8 @@ their value can't be written to a file:~{ ~S~}"
 	      (LENGTH (CAR (EDVALID FROM))))
 	 (EDGO '(DELETE) FROM 'BUILTIN))
     ;; Stay here, or go along if it is the current expression that was moved
+    (EDLEAVE (COND (FROM-SPEC NEW)
+		   (T CHAIN)))
     (EDVALID (COND (FROM-SPEC CHAIN)
 		   (T NEW)))))
 
@@ -917,6 +947,24 @@ their value can't be written to a file:~{ ~S~}"
 
 ;; How often LP may repeat its commands.  NIL is no limit.
 (DEFVAR *EDMAXLOOP* 1000)
+
+;; A command jumps away from CHAIN.  ! can always go back to the top level.
+(DEFUN EDLEAVE (CHAIN)
+  (AND (CDAR CHAIN)
+       (SETQ *EDUNFIND* CHAIN)))
+
+(DEFUN EDPRINTED (CHAIN)
+  (COND ((OR (NULL *EDPRINTED*)
+	     (NOT (EDSAMECHAIN CHAIN (CAR *EDPRINTED*))))
+	 (SETQ *EDPRINTED* (LIST CHAIN (CAR *EDPRINTED*))))))
+
+;; Return the chain OLD, as far as it is still right.  CHAIN is the current one.
+(DEFUN EDRETURN (OLD CHAIN)
+  (OR (AND OLD
+	   (EQ (CAR (LAST (CAR OLD)))
+	       (CAR (LAST (CAR CHAIN)))))
+      (EDFAIL "NO PLACE TO GO BACK TO"))
+  (EDVALID OLD))
 
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
@@ -1026,16 +1074,13 @@ their value can't be written to a file:~{ ~S~}"
 		((LC LCL)
 		 (COND ((NULL L)
 			(GO ILLG)))
-		 (SETQ NEW (COND ((EQ (EDCOMNAME X) 'LC)
-				  (EDLOCATE-NEXT L CHAIN))
-				 (T (EDWITHIN #'EDLOCATE-NEXT L CHAIN))))
-		 (GO SETCHAIN))
+		 (EDJUMP (COND ((EQ (EDCOMNAME X) 'LC)
+				(EDLOCATE-NEXT L CHAIN))
+			       (T (EDWITHIN #'EDLOCATE-NEXT L CHAIN)))))
 		(/ (COND ((AND (SYMBOLP (CAR L))
 			       (SETQ TEMP
 				     (GET (CAR L) 'EDITCHAIN)))
-			  (SETQ CTLS (CAR TEMP))
-			  (SETQ CELLS (CDR TEMP))
-			  (SETQ CL (CAR CTLS)))
+			  (EDJUMP TEMP))
 			 (T (GO ILLG))))
 		;; The top level can only be replaced by one list
 		(= (COND ((AND (NULL (CDR CTLS))
@@ -1288,8 +1333,23 @@ their value can't be written to a file:~{ ~S~}"
 		 (MEMBER (EDCOMNAME X) '(E F S)))
 	    (EDMSG "MISSING ARGUMENT"))
 	   (T (CASE (EDCOMNAME X)
-		(P (EDITPR CL NIL 2 (EDTAILP)))
-		(PP (EDITPR CL T 2 (EDTAILP)))
+		((P PP ? ??)
+		 (EDITPR CL
+			 (MEMBER (EDCOMNAME X) '(PP ??))
+			 (COND ((MEMBER (EDCOMNAME X) '(P PP)) 2)
+			       (T 100))
+			 (EDTAILP))
+		 (EDPRINTED CHAIN))
+		(/ (EDJUMP (EDRETURN *EDUNFIND* CHAIN)))
+		;; If nothing has moved since the last time something was
+		;; printed, go to the place before that
+		(/P (SETQ TEMP *EDPRINTED*)
+		    (AND TEMP
+			 (EDSAMECHAIN CHAIN (CAR TEMP))
+			 (SETQ TEMP (REVERSE TEMP)))
+		    (SETQ NEW (EDRETURN (CAR TEMP) CHAIN))
+		    (SETQ *EDPRINTED* TEMP)
+		    (EDJUMP NEW))
 		((OK STOP SAVE)
 		 (AND (EQ (EDCOMNAME X) 'SAVE)
 		      (NOT *EDSAVE*)
@@ -1331,17 +1391,8 @@ their value can't be written to a file:~{ ~S~}"
 			 (EDFIND1ST
 			  A
 			  CL CTLS CELLS))
-		   (COND ((NULL TEMP)
-			  (EDMSG "NOT FOUND"))
-			 (T (EDMATCH A (CAAR TEMP) #'EDSHOW)
-			    (SETQ CTLS (CAR TEMP))
-			    (SETQ CELLS (CDR TEMP))
-			    (SETQ CL (CAR CTLS))))
-		   (COND ((ATOM CL)
-			  (SUBCOMS '(UP) 'BUILTIN))))
-		(! (SETQ CTLS (LAST CTLS))
-		   (SETQ CELLS (LAST CELLS))
-		   (SETQ CL (CAR CTLS)))
+		   (EDJUMP (EDFOUND A TEMP)))
+		(! (EDJUMP (CONS (LAST CTLS) (LAST CELLS))))
 		(DELETE (SUBCOMS '(UP LISPF4-DEL) 'BUILTIN))
 		;; Internal to DELETE: delete the first element
 		(LISPF4-DEL
@@ -1368,8 +1419,6 @@ their value can't be written to a file:~{ ~S~}"
 		    (GO SETCHAIN))
 		(BK (SETQ NEW (EDSTEP -1 CHAIN))
 		    (GO SETCHAIN))
-		(? (EDITPR CL NIL 100 (EDTAILP)))
-		(?? (EDITPR CL T 100 (EDTAILP)))
 		(S (SETQ A (COM-READ EDCOM))
 		   (COND ((SYMBOLP A)
 			  (SETF (GET A 'EDITVALUE) CL))

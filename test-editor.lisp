@@ -1241,6 +1241,32 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (handler-case (cexpr 1) (editor-error () 'EDITOR-ERROR)))
 
 ;;; ============================================================
+;;; 44. Going back
+;;; ============================================================
+(format t "~%--- Going back ---~%")
+
+(test-edits "/ after F" '(A (B C) (D E)) '(F B F D / (1 X) OK) '(A (X C) (D E)))
+(test-edits "/ twice" '(A (B C) (D E)) '(F B F D / / (1 X) OK) '(A (B C) (X E)))
+(test-edits "/ after !" '(A (B C) D) '(2 ! / (1 X) OK) '(A (X C) D))
+(test-edits "/ after LC" '(A (B C) (D E)) '(2 (LC D) / (1 X) OK) '(A (X C) (D E)))
+(test-edits "/ after LCL" '(A (B (C D))) '(2 (LCL C) / (1 X) OK) '(A (X (C D))))
+(test-edits "/ after a mark" '(A (B C) (D E)) '(2 (MARK M) 0 3 (/ M) / (1 X) OK)
+	    '(A (B C) (X E)))
+(test-edits "/ after INSERT goes there" '(A (B C) D) '((INSERT X AFTER C) / (= Y) OK)
+	    '(A (B Y X) D))
+(test-edits "/ after MOVE goes there" '(A (B C) D) '((MOVE 3 TO N B) / (1 X) OK)
+	    '(A (X C D)))
+(test-edits "/ to a place that was deleted goes above it"
+	    '(A (B (C)) D) '(2 2 ! (= (Z (Q))) / (1 X) OK) '(X (Q)))
+(test-batch-error "/ without a jump" '(A (B C) D) 2 '/)
+(test-edits "/P" '(A (B C) D) '(P 2 1 P /P (1 X) OK) '(X (B C) D))
+(test-edits "/P twice" '(A ((B) C) D) '(P 2 1 P /P /P (1 X) OK) '(A ((X) C) D))
+(test-edits "/P after moving" '(A ((B) C) D) '(2 P 1 /P (1 X) OK) '(A (X C) D))
+(test-batch-error "/P without printing" '(A (B C) D) 2 '/P)
+(test-batch-error "/P with nothing printed elsewhere" '(A (B C) D) 2 'P '/P)
+(test-edits "Division is found with F" '(Z (/ A B)) '(F / (2 X) OK) '(Z (/ X B)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

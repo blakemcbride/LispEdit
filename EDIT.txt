@@ -82,6 +82,13 @@ Positioning the cexpr:
         (MARK atm)       Set atom atm to the current edit position.
 	(/ atm)	         Go to position marked by atom atm
 
+	/                Go back to where the last big jump was made, such as F,
+	                 LC, ! or /.  After a command like INSERT that works at
+	                 another location, go to that location.
+	/P               Go back to where something was last printed.  If that is
+	                 here, to the place where something was printed before.
+	                 Each of these may be repeated to go back and forth.
+
 	(LC loc)         Go to the location loc, see below.  If one of its
 	                 commands fails, the search goes on from the place
 	                 that was reached.
@@ -304,5 +311,6 @@ Notes on Common Lisp adaptation:
 
         Similarly, LISPF4 used (\ atm) to go to a marked position.
         Since "\" is the escape character in Common Lisp, this has
-        been changed to (/ atm).
+        been changed to (/ atm).  For the same reason Interlisp's \ and \P
+        are / and /P.
 
