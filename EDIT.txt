@@ -79,6 +79,19 @@ Positioning the cexpr:
                          in the cexpr regardless of level, and then after
 	                 it.  expr may be a pattern, see below.
 
+	(F expr N)       Same, but does not first look at the elements of cexpr
+	                 before looking inside of them.
+	(F expr T)       Same as (F expr N), but stays if cexpr matches.
+	(F expr n)       Finds the n'th place that matches, counting cexpr.
+	(F expr)         Only looks at the elements of cexpr.
+	BF expr          Searches backwards, from before cexpr, or from the end
+	                 if cexpr is the top level.
+	(_ expr)         Goes up to an expression that matches expr.  If expr
+	                 is an atom, to one that starts with it.
+	(BELOW expr n)   Same, and then back down n levels.  n is 1 if it is
+	                 left out.  Ex.: (BELOW COND) goes to the clause of the
+	                 COND that cexpr is in.
+
         (MARK atm)       Set atom atm to the current edit position.
 	(/ atm)	         Go to position marked by atom atm
 
@@ -103,7 +116,7 @@ Locations:
 	(PRINT X).  To search for the name of a command, use F, except that E
 	is always searched for.
 
-Patterns for F and R:
+Patterns for F, BF, R, _ and BELOW:
 
 	&                Matches any expression.
 	--               In a list, matches any number of elements.
@@ -312,5 +325,5 @@ Notes on Common Lisp adaptation:
         Similarly, LISPF4 used (\ atm) to go to a marked position.
         Since "\" is the escape character in Common Lisp, this has
         been changed to (/ atm).  For the same reason Interlisp's \ and \P
-        are / and /P.
+        are / and /P.  Interlisp's left arrow is _ here, and ## is CEXPR.
 

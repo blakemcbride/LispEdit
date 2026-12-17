@@ -1267,6 +1267,51 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "Division is found with F" '(Z (/ A B)) '(F / (2 X) OK) '(Z (/ X B)))
 
 ;;; ============================================================
+;;; 45. Searching
+;;; ============================================================
+(format t "~%--- Searching ---~%")
+
+(test-edits "BF" '(PROG NIL (SETQ X (SETQ Y (LIST Z))) (COND ((SETQ W 1) 2)))
+	    '(F LIST BF SETQ (1 Q) OK) '(PROG NIL (SETQ X (Q Y (LIST Z))) (COND ((SETQ W 1) 2))))
+(test-edits "BF looks inside before the expression itself" '(PROG NIL (SETQ X (SETQ Y (LIST Z))) (COND ((SETQ W 1) 2)))
+	    '(F COND BF SETQ (1 Q) OK) '(PROG NIL (SETQ X (Q Y (LIST Z))) (COND ((SETQ W 1) 2))))
+(test-edits "BF from the top level starts at the end" '(PROG NIL (SETQ X (SETQ Y (LIST Z))) (COND ((SETQ W 1) 2)))
+	    '(BF SETQ (1 Q) OK) '(PROG NIL (SETQ X (SETQ Y (LIST Z))) (COND ((Q W 1) 2))))
+(test-edits "BF goes up" '(A (B 1) (C (D)) E) '(F D BF B (1 Q) OK) '(A (Q 1) (C (D)) E))
+(test-edits "BF of the function around cexpr" '(A (B (C) (D))) '(F D BF B (1 Q) OK)
+	    '(A (Q (C) (D))))
+(test-edits "BF from a repeated atom" '(A X B X) '(4 BF X (1 Q) OK) '(A Q B X))
+(test-edits "BF with a pattern" '(Z (A 1) (A 2) B) '(4 BF (A &) (1 Q) OK) '(Z (A 1) (Q 2) B))
+(test-batch-error "BF does not look after cexpr" '(A (B) (C)) 2 'BF 'C)
+(test-batch-error "BF without its argument" '(A (B) (C)) 'BF)
+
+(test-edits "F looks at the elements first" '(PROG (GO LP) LP) '(F LP (1 Q) OK)
+	    '(PROG (GO LP) Q))
+(test-edits "(F x N) does not" '(PROG (GO LP) LP) '((F LP N) (1 Q) OK) '(PROG (GO Q) LP))
+(test-edits "(F x T) stays" '(Z (COND (COND))) '(2 (F COND T) (1 Q) OK) '(Z (Q (COND))))
+(test-edits "(F x T) goes on" '(Z (A (COND))) '(2 (F COND T) (1 Q) OK) '(Z (A (Q))))
+(test-edits "(F x n)" '(FOO1 FOO2 FOO3) '((F FOO$ 3) (1 Q) OK) '(FOO1 FOO2 Q))
+(test-batch-error "(F x n) too many" '(FOO1 FOO2 FOO3) '(F FOO$ 4))
+(test-edits "(F x) only looks at elements"
+	    '(PROG NIL (SETQ X (COND (A))) (COND (B))) '((F (COND --)) (1 Q) OK)
+	    '(PROG NIL (SETQ X (COND (A))) (Q (B))))
+(test-batch-error "(F x) does not look further" '(A (B C)) '(F C))
+
+(test-edits "(_ x)" '(COND ((NULL X) (COND (F1 A))) (T (CADR L))) '(F CADR (_ COND) (1 Q) OK)
+	    '(Q ((NULL X) (COND (F1 A))) (T (CADR L))))
+(test-edits "(_ list)" '(A (B 1 (C (D)))) '(F D (_ (B --)) (1 Q) OK) '(A (Q 1 (C (D)))))
+(test-batch-error "(_ x) does not match cexpr" '(A (B C)) 2 '(_ B))
+(test-edits "(BELOW x)" '(Z (COND ((NULL X) (P (CADR L))))) '(F CADR (BELOW COND) (1 Q) OK)
+	    '(Z (COND (Q (P (CADR L))))))
+(test-edits "(BELOW x n)" '(Z (COND ((NULL X) (P (CADR L))))) '(F CADR (BELOW COND 2) (1 Q) OK)
+	    '(Z (COND ((NULL X) (Q (CADR L))))))
+(test-edits "(BELOW x) does not count tails" '(Z (COND (A B C))) '(F COND 2 2 UP 2 (BELOW COND) (1 Q) OK)
+	    '(Z (COND (Q B C))))
+(test-batch-error "(BELOW x n) too far" '(Z (COND (A))) 2 2 '(BELOW COND 2))
+(test-edits "MOVE with BELOW" '(COND (A (P (Q1 1) (Q1 2))) (B))
+	    '(F P (MOVE 3 TO AFTER (BELOW COND)) OK) '(COND (A (P (Q1 1))) (Q1 2) (B)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

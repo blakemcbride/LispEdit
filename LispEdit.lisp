@@ -431,10 +431,12 @@ their value can't be written to a file:~{ ~S~}"
 	      (T (SETQ S (CDR S))
 		 (GO LOOP)))))
 
-(DEFUN EDFIND1ST (A S TRC CELLS)
+;; Unless ANYWHERE, first look at the elements of S, then inside of them.
+(DEFUN EDFIND1ST (A S TRC CELLS &OPTIONAL ANYWHERE)
   (PROG (TEMP CELL)
      (COND ((NLISTP S))		; nothing inside, just look after it
-	   ((SETQ TEMP (EDMEMB A (CDR S)))
+	   ((AND (NOT ANYWHERE)
+		(SETQ TEMP (EDMEMB A (CDR S))))
 	    (RETURN (CONS (CONS TEMP TRC)
 			  (CONS TEMP CELLS))))
 	   ((SETQ TEMP
@@ -722,6 +724,71 @@ their value can't be written to a file:~{ ~S~}"
 	   (COND ((ATOM (CAAR CHAIN))
 		  (EDGO '(UP) CHAIN 'BUILTIN))
 		 (T CHAIN)))))
+
+;; The first element of CHAIN's current expression that matches PAT
+(DEFUN EDFIND-ELEMENT (PAT CHAIN)
+  (DO ((L (CAAR CHAIN) (CDR L)))
+      ((NLISTP L) NIL)
+    (AND (EDMATCH PAT (CAR L))
+	 (RETURN (CONS (CONS (CAR L) (CAR CHAIN))
+		       (CONS L (CDR CHAIN)))))))
+
+;; The N'th place from CHAIN on that matches PAT.  CHAIN itself counts.
+(DEFUN EDFIND-NTH (PAT N CHAIN)
+  (LET ((CL (CAAR CHAIN)))
+    (COND ((OR (EDMATCH PAT CL)
+	       (AND (CONSP CL)
+		    (ATOM (CAR CL))
+		    (EDMATCH PAT (CAR CL))))
+	   (SETQ N (1- N))))
+    (DO ()
+	((< N 1) CHAIN)
+      (SETQ CHAIN (EDFOUND PAT (EDFIND1ST PAT (CAAR CHAIN) (CAR CHAIN) (CDR CHAIN) T)))
+      (SETQ N (1- N)))))
+
+;; Search the elements of CHAIN's current expression that are before the cell
+;; END backwards, the elements inside of each one before itself.
+(DEFUN EDFIND-INSIDE-BACK (PAT END CHAIN)
+  (LET ((CELLS NIL))
+    (DO ((L (CAAR CHAIN) (CDR L)))
+	((OR (NLISTP L)
+	     (EQ L END)))
+      (SETQ CELLS (CONS L CELLS)))
+    (DOLIST (CELL CELLS)
+      (LET* ((NEW (CONS (CONS (CAR CELL) (CAR CHAIN))
+			(CONS CELL (CDR CHAIN))))
+	     (INSIDE (EDFIND-INSIDE-BACK PAT NIL NEW)))
+	(COND (INSIDE
+	       (RETURN INSIDE))
+	      ((EDMATCH PAT (CAR CELL))
+	       (RETURN NEW)))))))
+
+;; Search backwards from CHAIN, or from the end if it is the top level.
+(DEFUN EDFIND-BACK (PAT CHAIN)
+  (COND ((NULL (CDAR CHAIN))
+	 (EDFIND-INSIDE-BACK PAT NIL CHAIN))
+	(T (DO ((ABOVE NIL)
+		(NEW NIL))
+	       ((NULL (CDAR CHAIN)) NIL)
+	     (SETQ ABOVE (CONS (CDAR CHAIN) (CDDR CHAIN)))
+	     (AND (SETQ NEW (EDFIND-INSIDE-BACK PAT (EDCHAINCELL CHAIN) ABOVE))
+		  (RETURN NEW))
+	     (SETQ CHAIN ABOVE)))))
+
+;; Go up to an expression that matches PAT, or whose first element does if PAT
+;; is an atom, and then BELOW steps back down.  Tails are not counted.
+(DEFUN EDFIND-ABOVE (PAT BELOW CHAIN)
+  (DO ((PASSED (COND ((EDTAILCHAIN CHAIN) NIL)
+		     (T (LIST CHAIN)))))
+      ((NULL (CDAR CHAIN))
+       (EDFAIL "NOT FOUND"))
+    (SETQ CHAIN (CONS (CDAR CHAIN) (CDDR CHAIN)))
+    (COND ((NOT (EDTAILCHAIN CHAIN))
+	   (SETQ PASSED (CONS CHAIN PASSED))
+	   (AND (EDMATCH PAT (COND ((CONSP PAT) (CAAR CHAIN))
+				   (T (CAAAR CHAIN))))
+		(RETURN (OR (NTH BELOW PASSED)
+			    (EDFAIL "NOT FOUND"))))))))
 
 ;; A location specification is a list of commands.  In it, anything that is
 ;; not a command is searched for as if it were preceded by F.
@@ -1134,6 +1201,31 @@ their value can't be written to a file:~{ ~S~}"
 		(ESET (COND (L (COND
 				 ((SYMBOLP (CAR L))
 				  (EDDEFINE L))))))
+		(F (COND ((NULL L)
+			  (GO ILLG)))
+		   (SETQ A (CAR L))
+		   (SETQ B (CADR L))
+		   (EDJUMP
+		    (COND ((NULL B)
+			   (EDFOUND A (EDFIND-ELEMENT A CHAIN)))
+			  ((EQ B T)
+			   (EDFIND-NTH A 1 CHAIN))
+			  ((AND (INTEGERP B)
+				(> B 0))
+			   (EDFIND-NTH A B CHAIN))
+			  ((EDNAMEP B "N")
+			   (EDFOUND A (EDFIND1ST A CL CTLS CELLS T)))
+			  (T (GO ILLG)))))
+		(_ (COND ((NULL L)
+			  (GO ILLG)))
+		   (EDJUMP (EDFIND-ABOVE (CAR L) 0 CHAIN)))
+		(BELOW (SETQ A (COND ((CDR L) (EDEVAL (CADR L) CHAIN))
+				     (T 1)))
+		       (COND ((OR (NULL L)
+				  (NOT (INTEGERP A))
+				  (< A 0))
+			      (GO ILLG)))
+		       (EDJUMP (EDFIND-ABOVE (CAR L) A CHAIN)))
 		(M (EDDEFINE L))
 		(E (SETQ TEMP (EDEVAL (CAR L) CHAIN))
 		   (COND ((NULL (CADR L))
@@ -1330,7 +1422,7 @@ their value can't be written to a file:~{ ~S~}"
 	   ;; These need an argument, which must not be read from the user
 	   ((AND BATCH
 		 (NULL EDCOM)
-		 (MEMBER (EDCOMNAME X) '(E F S)))
+		 (MEMBER (EDCOMNAME X) '(E F S BF)))
 	    (EDMSG "MISSING ARGUMENT"))
 	   (T (CASE (EDCOMNAME X)
 		((P PP ? ??)
@@ -1392,6 +1484,8 @@ their value can't be written to a file:~{ ~S~}"
 			  A
 			  CL CTLS CELLS))
 		   (EDJUMP (EDFOUND A TEMP)))
+		(BF (SETQ A (COM-READ EDCOM))
+		    (EDJUMP (EDFOUND A (EDFIND-BACK A CHAIN))))
 		(! (EDJUMP (CONS (LAST CTLS) (LAST CELLS))))
 		(DELETE (SUBCOMS '(UP LISPF4-DEL) 'BUILTIN))
 		;; Internal to DELETE: delete the first element
