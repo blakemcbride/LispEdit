@@ -24,7 +24,8 @@
 	   "EDITS"
 	   "LOAD"
 	   "MAKEFILE"
-	   "SAVE-IMAGE"))
+	   "SAVE-IMAGE"
+	   "CEXPR"))
 (IN-PACKAGE "LISPEDIT")
 
 (DEFPARAMETER *PACKAGE-SPECIAL* '(
@@ -887,6 +888,36 @@ their value can't be written to a file:~{ ~S~}"
 	   (SETF (GET NAME 'DEEDITA) (LIST 'QUOTE (CDR L))))
 	  (T (REMPROP NAME 'DEEDITA)))))
 
+;; The edit chain during an evaluation by one of the commands
+(DEFVAR *EDCHAIN* NIL)
+
+(DEFUN EDEVAL (X CHAIN)
+  (LET ((*EDCHAIN* CHAIN))
+    (EVAL X)))
+
+;; For use in expressions that are evaluated by commands: the value is what
+;; the current expression would be after the commands COMS.  (## in Interlisp)
+(DEFMACRO CEXPR (&REST COMS)
+  `(CEXPR1 ',COMS))
+
+(DEFUN CEXPR1 (COMS)
+  (OR *EDCHAIN*
+      (EDFAIL "CEXPR IS ONLY FOR USE IN EDIT COMMANDS"))
+  (CAAR (EDGO COMS *EDCHAIN*)))
+
+;; Like EDRUN, but if a command fails, undo all that COMS have changed.
+(DEFUN EDTRY (COMS CHAIN MODE)
+  (LET ((LOG *EDLOG*))
+    (MULTIPLE-VALUE-BIND (STATUS NEW MSG)
+	(EDRUN COMS CHAIN MODE)
+      (COND ((EQ STATUS 'ERROR)
+	     (EDRESTORE *EDLOG* LOG)
+	     (SETQ *EDLOG* LOG)))
+      (VALUES STATUS NEW MSG))))
+
+;; How often LP may repeat its commands.  NIL is no limit.
+(DEFVAR *EDMAXLOOP* 1000)
+
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
 ;;     NIL      commands that are part of another command
@@ -921,6 +952,9 @@ their value can't be written to a file:~{ ~S~}"
   (PROG (CL CTLS CELLS TEMP X A B L
 	     (BATCH (OR (NOT (EQ MODE 'TOP))
 			(CONSP EDCOM)))
+	     ;; for commands that are arguments of a command
+	     (SUBMODE (AND (EQ MODE 'BUILTIN)
+			   'BUILTIN))
 	     TRAP ERR MSG STATUS NAME COMMAND OLD-LOG
 	     (NEW CHAIN))
      (FUNCALL SET-HANDLER
@@ -1056,6 +1090,75 @@ their value can't be written to a file:~{ ~S~}"
 				 ((SYMBOLP (CAR L))
 				  (EDDEFINE L))))))
 		(M (EDDEFINE L))
+		(E (SETQ TEMP (EDEVAL (CAR L) CHAIN))
+		   (COND ((NULL (CADR L))
+			  (PRIN1 TEMP *QUERY-IO*)
+			  (TERPRI *QUERY-IO*))))
+		(S (COND ((OR (NULL (CAR L))
+			      (NOT (SYMBOLP (CAR L))))
+			  (GO ILLG)))
+		   (SETQ TEMP (CAAR (COND ((CDR L) (EDLOCATE-NEXT (CDR L) CHAIN))
+					  (T CHAIN))))
+		   (SET (CAR L) TEMP)
+		   (SETF (GET (CAR L) 'EDITVALUE) TEMP))
+		(I (SUBCOMS (LIST (CONS (COND ((ATOM (CAR L)) (CAR L))
+					      (T (EDEVAL (CAR L) CHAIN)))
+					(MAPCAR #'(LAMBDA (X) (EDEVAL X CHAIN))
+						(CDR L))))
+			    SUBMODE))
+		(COMSQ (SUBCOMS L SUBMODE))
+		;; Each is evaluated after the one before it was executed
+		(COMS (SETQ STATUS NIL)
+		      (SETQ NEW CHAIN)
+		      (DOLIST (X L)
+			(MULTIPLE-VALUE-SETQ (STATUS NEW MSG)
+			  (EDRUN (LIST (EDEVAL X NEW)) NEW SUBMODE))
+			(AND STATUS
+			     (GO SUBDONE)))
+		      (GO SUBDONE))
+		;; An error in the condition is the same as false
+		(IF (COND ((NULL L)
+			   (GO ILLG))
+			  ((IGNORE-ERRORS (EDEVAL (CAR L) CHAIN))
+			   (SUBCOMS (CADR L) SUBMODE))
+			  ((CDDR L)
+			   (SUBCOMS (CADDR L) SUBMODE))
+			  (T (EDMSG "CONDITION IS FALSE"))))
+		(ORR (COND ((NULL L)
+			    (GO ILLG)))
+		     (DOLIST (COMS L)
+		       (MULTIPLE-VALUE-SETQ (STATUS NEW MSG)
+			 (EDTRY (COND ((LISTP COMS) COMS)
+				      (T (LIST COMS)))
+				CHAIN
+				SUBMODE))
+		       (OR (EQ STATUS 'ERROR)
+			   (GO SUBDONE)))
+		     (GO FAIL))
+		((LP LPQ)
+		 (COND ((NULL L)
+			(GO ILLG)))
+		 (SETQ TEMP 0)
+		 (SETQ A CHAIN)		; after the last complete execution
+		 (DO ()
+		     ((AND *EDMAXLOOP*
+			   (>= TEMP *EDMAXLOOP*))
+		      (PRINC "MAXLOOP EXCEEDED" *QUERY-IO*)
+		      (TERPRI *QUERY-IO*))
+		   (MULTIPLE-VALUE-SETQ (STATUS NEW MSG)
+		     (EDTRY L A SUBMODE))
+		   (COND ((EQ STATUS 'ERROR)
+			  (RETURN))
+			 (STATUS
+			  (GO SUBDONE)))
+		   (SETQ A NEW)
+		   (SETQ TEMP (1+ TEMP)))
+		 (COND ((EQ (EDCOMNAME X) 'LP)
+			(PRINC TEMP *QUERY-IO*)
+			(PRINC " OCCURRENCES" *QUERY-IO*)
+			(TERPRI *QUERY-IO*)))
+		 (SETQ NEW A)
+		 (GO SETCHAIN))
 		(ORIGINAL (SUBCOMS L 'BUILTIN))
 		(OTHERWISE (GO CONT)))))
      (GO NEXT)
@@ -1170,6 +1273,7 @@ their value can't be written to a file:~{ ~S~}"
 		     (SETQ CL (CAR X))
 		     (SETQ CELLS (CONS X CELLS))
 		     (SETQ CTLS (CONS CL CTLS)))))
+	   ((NULL X))			; NIL does nothing
 	   ;; E is only a command if it is given by itself
 	   ((AND (EQ MODE 'LOCATE)
 		 (EQ (EDCOMNAME X) 'E))
@@ -1217,7 +1321,7 @@ their value can't be written to a file:~{ ~S~}"
 			     (COND ((NOT (EQ CL (CAR CTLS)))
 				    (SETQ CTLS (CONS CL CTLS))
 				    (SETQ CELLS (CONS CL CELLS)))))))
-		(E (SETQ X (EVAL (COM-READ EDCOM)))
+		(E (SETQ X (EDEVAL (COM-READ EDCOM) CHAIN))
 		   (COND ((AND (NULL EDCOM)
 			       *EDINTERACTIVE*)
 			  (PRIN1 X *QUERY-IO*)

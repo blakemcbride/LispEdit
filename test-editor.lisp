@@ -1184,6 +1184,63 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-equal "SAVE in EDITP does not lose the edit" 5 (get 'save-sym 'P1))
 
 ;;; ============================================================
+;;; 43. Evaluation and control
+;;; ============================================================
+(format t "~%--- Evaluation and control ---~%")
+
+(defvar *test-value* nil)
+(test-edits "IF in a location"
+	    '(Z (PLUS X Y) (PLUS X 3)) '((LC PLUS (IF (NUMBERP (CEXPR 3)))) (1 Q) OK)
+	    '(Z (PLUS X Y) (Q X 3)))
+(test-batch-error "IF false" '(A B) '(IF NIL))
+(test-batch-error "IF with an error in the condition" '(A B) '(IF (error "x")))
+(test-batch-error "IF false with one list" '(A B) '(IF NIL ((1 X))))
+(test-edits "IF true" '(A B) '((IF (EQ (CEXPR 1) 'A) ((1 X)) ((2 Y))) OK) '(X B))
+(test-edits "IF else" '(A B) '((IF (EQ (CEXPR 1) 'B) ((1 X)) ((2 Y))) OK) '(A Y))
+(test-edits "IF with NIL" '(A B) '((IF T NIL ((1 X))) (2 Y) OK) '(A Y))
+(test-edits "ORR takes the first that works"
+	    '(A B) '((ORR ((1 X) 9) (2 (1 Y)) ((2 Y)) ((1 Z))) OK) '(A Y))
+(test-edits "ORR with atoms" '(A (B C) D) '(2 1 NX (ORR NX (0 NX) NIL) (= X) OK)
+	    '(A (B C) X))
+(test-edits "ORR with NIL" '(A B) '((ORR NX NIL) (1 X) OK) '(X B))
+(test-batch-error "ORR fails" '(A B) '(ORR NX (9)))
+(test-edits "LP" '(Z (PRINT A) (Q (PRINT B))) '((LP F PRINT (N T)) OK)
+	    '(Z (PRINT A T) (Q (PRINT B T))))
+(test-edits "LP with IF" '(Z (PRINT A) (PRINT B 1))
+	    '((LPQ F PRINT (IF (CEXPR 3) NIL ((N T)))) OK) '(Z (PRINT A T) (PRINT B 1)))
+(test-edits "LP with ORR" '(Z (PRINT A) (PRINT B 1))
+	    '((LPQ F PRINT (ORR (3 0) ((N T)))) OK) '(Z (PRINT A T) (PRINT B 1)))
+(test-edits "LP undoes the incomplete execution"
+	    '(A B C D E) '((LPQ (N X) (1) (1) (IF (CDDR (CEXPR)))) OK) '(E X X))
+(test-edits "LP stays at the last complete execution"
+	    '(A (B 1) (B 2) C) '((LPQ F B) (1 X) OK) '(A (B 1) (X 2) C))
+(test-edits "UNDO of LP" '(A B C) '((LPQ (2)) UNDO OK) '(A B C))
+(test-equal "LP says how often" (format nil "2 OCCURRENCES~%")
+	    (output-of #'(lambda () (edits '(A B C) '(LP (2))))))
+(let ((*edmaxloop* 5))
+  (test-equal "LP that does not end"
+	      (format nil "MAXLOOP EXCEEDED~%5 OCCURRENCES~%")
+	      (output-of #'(lambda () (edits '(A) '(LP (N X)))))))
+(test-edits "I" '(A B C) '((I 2 (LIST 'X (CEXPR 1))) OK) '(A (X A) C))
+(test-edits "I evaluates the command" '(A B) '((I (CAR '(N)) (+ 1 2)) OK) '(A B 3))
+(test-edits "COMS" '(A B) '((COMS (LIST 1 ''X) NIL (LIST 'N (CEXPR 1))) OK)
+	    '('X B 'X))
+(test-edits "COMSQ" '(A B) '((COMSQ (1 X) (2 Y)) OK) '(X Y))
+(test-edits "(S x loc)" '(A (B C) D) '((S *TEST-VALUE* 2 1) (I N *TEST-VALUE*) OK)
+	    '(A (B C) D B))
+(test-edits "(S x) can be used by US" '(A (B C)) '(2 (S *TEST-VALUE*) 0 (US *TEST-VALUE* (1 *TEST-VALUE*)) OK)
+	    '((B C) (B C)))
+(test-equal "(E x) and (E x T)" (format nil "B~%")
+	    (output-of #'(lambda () (edits '(A B) '(E (CEXPR 2)) '(E (CEXPR 1) T)))))
+(test-edits "NIL does nothing" '(A B) '(NIL (1 X) OK) '(X B))
+(test-edits "IF in a macro" '(A (B) C)
+	    '((M (ADD-IF) (P1 X1) (IF (EQUAL (CEXPR) 'P1) ((N X1)) NIL))
+	      2 (ADD-IF (B) Q) (ADD-IF (Z) R) OK)
+	    '(A (B Q) C))
+(test-equal "CEXPR outside of the editor" 'EDITOR-ERROR
+	    (handler-case (cexpr 1) (editor-error () 'EDITOR-ERROR)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

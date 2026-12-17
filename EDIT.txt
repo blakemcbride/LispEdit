@@ -216,6 +216,44 @@ Evaluation:
 
 	E expr           Evaluate expression expr.  If it signals an error,
 	                 the error is printed and editing continues.
+	(E expr)         Same, for use in definitions and lists of commands.
+	(E expr T)       Same, but does not print the value.
+	(S x loc)        Sets the variable x to the expression at loc, or to
+	                 cexpr.  It can also be used by US.
+	(I c e1 ...)     Evaluates e1 ... and executes the command (c v1 ...)
+	                 with the values.  Ex.: (I N (LIST 'PRINT X)).  If c
+	                 is not an atom, it is evaluated too.
+	(COMS e1 ...)    Evaluates each ei and executes the value as a command.
+	(COMSQ c1 ...)   Executes the commands c1 ...
+	(CEXPR c1 ...)   This is not a command but a macro for expressions that
+	                 are evaluated by commands.  The value is what cexpr
+	                 would be after the commands c1 ...  Ex.: (CEXPR) is
+	                 cexpr and (CEXPR 3) its third element.
+
+Control:
+
+	(IF expr)        An error if the value of expr is NIL or evaluating it
+	                 causes an error.  Useful in a location, ex.:
+	                 (LC PLUS (IF (NUMBERP (CEXPR 3)))) finds the next PLUS
+	                 whose second argument is a number.
+	(IF expr cmds)   Executes the list of commands cmds if expr is true,
+	                 and is an error otherwise.
+	(IF expr cmds1 cmds2)
+	                 Executes cmds1 if expr is true and cmds2 if not.
+	(ORR cmds1 ...)  Executes the first of the lists of commands that does
+	                 not cause an error.  An error if all of them do.  An
+	                 atom x is the same as (x), and NIL never fails.  Ex.:
+	                 (ORR NX (0 NX) NIL)
+	(LP c1 ...)      Executes c1 ... again and again until there is an
+	                 error, and prints how often.  Ex.:
+	                 (LP F PRINT (N T)) adds T to each call of PRINT.
+	                 Stops after LISPEDIT::*EDMAXLOOP* times, 1000 unless
+	                 changed.
+	(LPQ c1 ...)     Same, but does not print how often.
+	NIL              Does nothing.
+
+	If one of the commands in cmds or c1 ... fails, the changes made by
+	that list of commands are undone.
 
 Defining commands:
 
