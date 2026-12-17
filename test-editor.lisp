@@ -1172,6 +1172,17 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-equal "NOT EDITABLE is printed like other messages"
 	    (format nil "NOT EDITABLE~%") (output-of #'(lambda () (edits 'A))))
 
+(cl:defvar *save-var* '(A B))
+(cl:defun type-commands (commands function)
+  (let ((*query-io* (make-two-way-stream (make-string-input-stream commands)
+					 (make-broadcast-stream))))
+    (funcall function)))
+(type-commands "(1 X) SAVE (2 Y) OK " #'(lambda () (editv *save-var*)))
+(test-equal "SAVE in EDITV does not lose the edit" '(X Y) *save-var*)
+(setf (symbol-plist 'save-sym) (list 'P1 1))
+(type-commands "(2 5) SAVE OK " #'(lambda () (editp save-sym)))
+(test-equal "SAVE in EDITP does not lose the edit" 5 (get 'save-sym 'P1))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

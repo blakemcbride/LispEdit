@@ -243,6 +243,9 @@ their value can't be written to a file:~{ ~S~}"
   '(AND (CONSP CL)
 	(EQ CL (CAR CELLS))))
 
+;; False if there is nowhere to save the edit
+(DEFVAR *EDSAVE* T)
+
 ;; The EDIT-SAVE property is (definition . edited definition).  The saved
 ;; edit is only used if the function still has the same definition.
 (DEFMACRO EDITF (FN &REST L)
@@ -266,7 +269,8 @@ their value can't be written to a file:~{ ~S~}"
 	       (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
 	       (TERPRI *QUERY-IO*)
 	       (RETURN ',FN)))
-	(MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE) (EDITS (OR ESF VF) ,@L))
+	(LET ((*EDSAVE* T))
+	  (MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE) (EDITS (OR ESF VF) ,@L)))
 	;; Don't store something that can't be a definition
 	(COND ((AND (EQ EXIT-TYPE 'OK)
 		    (NOT (EQ (CAR RESULT) (CAR VF))))
@@ -288,14 +292,16 @@ their value can't be written to a file:~{ ~S~}"
 
 (DEFMACRO EDITP (A &REST L)
   `(PROG (EXIT-TYPE VAL)
-      (MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE) (EDITS (SYMBOL-PLIST ',A) ,@L))
+      (LET ((*EDSAVE* NIL))
+	(MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE) (EDITS (SYMBOL-PLIST ',A) ,@L)))
       (AND (EQ EXIT-TYPE 'OK)
 	   (SETF (SYMBOL-PLIST ',A) VAL))
       (RETURN ',A)))
 
 (DEFMACRO EDITV (A &REST L)
   `(PROG (EXIT-TYPE VAL)
-      (MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE) (EDITS ,A ,@L))
+      (LET ((*EDSAVE* NIL))
+	(MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE) (EDITS ,A ,@L)))
       (AND (EQ EXIT-TYPE 'OK)
 	   (SETQ ,A VAL))
       (RETURN ',A)))
@@ -1181,6 +1187,9 @@ their value can't be written to a file:~{ ~S~}"
 		(P (EDITPR CL NIL 2 (EDTAILP)))
 		(PP (EDITPR CL T 2 (EDTAILP)))
 		((OK STOP SAVE)
+		 (AND (EQ (EDCOMNAME X) 'SAVE)
+		      (NOT *EDSAVE*)
+		      (EDMSG "SAVE ONLY WORKS IN EDITF - USE OK OR STOP"))
 		 (RETURN (VALUES (EDCOMNAME X) CHAIN)))
 		;; Not while another command is making changes
 		(UNDO (COND (*EDLOG* (GO ILLG))

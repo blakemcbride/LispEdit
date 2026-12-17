@@ -50,7 +50,8 @@ The following commands are implemented.
 	                 not been undone yet, and goes back to where it was
 	                 given.  May be repeated.
 	!UNDO            Undoes all changes of this edit session
-	SAVE             Saves edit for future edit session (only EDITF).
+	SAVE             Saves edit for future edit session (only EDITF; it is
+	                 an error in EDITV and EDITP).
 	                 The saved edit is ignored, with a message, if
 	                 the function has been redefined since.
  
