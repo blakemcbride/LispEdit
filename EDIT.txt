@@ -132,6 +132,26 @@ Locations:
 	(PRINT X).  To search for the name of a command, use F, except that E
 	is always searched for.
 
+	The last thing in a location may be a segment, that is several
+	elements of a list:
+
+	(x THRU y)       The elements from x to y.
+	(x TO y)         Same, without y.
+	(x THRU)  (x TO) From x to the end of the list.
+
+	x and y are locations.  If one is more than one command it must be a
+	list.  y is searched for in the list that contains x, starting at x.
+	If x is not a number, a number y counts from x, and -1 is the last
+	element.  Segments can be used in INSERT, REPLACE, CHANGE, DELETE,
+	EXTRACT, EMBED, XTR and the first location of MOVE.  Ex.:
+
+	(DELETE (2 THRU 4))
+	(MOVE (3 THRU 4) TO BEFORE 7)
+	(EMBED (PRINT TO) IN (PROGN *))
+	                 * stands for all of the elements.
+
+	Elsewhere, as in (LC (x THRU y)), the elements become one list.
+
 Patterns for F, BF, R, _ and BELOW:
 
 	&                Matches any expression.

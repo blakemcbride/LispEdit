@@ -893,21 +893,84 @@ their value can't be written to a file:~{ ~S~}"
 		(RETURN (OR (NTH BELOW PASSED)
 			    (EDFAIL "NOT FOUND"))))))))
 
+;; If this is a list, (x THRU y) at the end of a location puts the cell of the
+;; last element there.  If it is NIL, it makes the segment one element.
+(DEFVAR *EDSEGMENT-BOX* NIL)
+
+;; Make a list of the elements from the current expression of CHAIN up to the
+;; one in the cell END, and go there.
+(DEFUN EDGROUP (CHAIN END)
+  (LET* ((CELL (EDCHAINCELL CHAIN))
+	 (REST (CDR END)))
+    (EDRPLACD END NIL)
+    (EDSMASH CELL (CONS (CAR CELL) (CDR CELL)) REST)
+    (CONS (CONS (CAR CELL) (CDAR CHAIN))
+	  (CONS CELL (CDDR CHAIN)))))
+
+;; A copy of the list from the cell FIRST up to the cell END
+(DEFUN EDSEGMENT (FIRST END)
+  (LDIFF FIRST (CDR END)))
+
+;; True if COMMAND is (x THRU), (x THRU y), (x TO) or (x TO y)
+(DEFUN EDSEGMENTP (COMMAND)
+  (AND (CONSP COMMAND)
+       (CONSP (CDR COMMAND))
+       (OR (EDNAMEP (CADR COMMAND) "THRU")
+	   (EDNAMEP (CADR COMMAND) "TO"))
+       (LISTP (CDDR COMMAND))
+       (NULL (CDDDR COMMAND))))
+
+;; Find the segment COMMAND.  Returns the chain of its first element and the
+;; cell of the last one.
+(DEFUN EDFIND-SEGMENT (COMMAND CHAIN)
+  (LET* ((FROM (CAR COMMAND))
+	 (TO (CADDR COMMAND))
+	 (START (EDLOCATE-NEXT (COND ((CONSP FROM) FROM)
+				     (T (LIST FROM)))
+			       CHAIN))
+	 (CELL (EDCHAINCELL START))
+	 END)
+    (OR CELL
+	(EDFAIL "ON TOP LEVEL"))
+    ;; Two numbers count from the same place
+    (AND (INTEGERP FROM)
+	 (INTEGERP TO)
+	 (> FROM 0)
+	 (> TO 0)
+	 (SETQ TO (- (1+ TO) FROM)))
+    (SETQ END (EDNTH (COND ((CDDR COMMAND) TO)
+			   (T -1))
+		     (CONS (LIST CELL) (LIST NIL))))
+    ;; TO does not include the last one
+    (COND ((AND (CDDR COMMAND)
+		(EDNAMEP (CADR COMMAND) "TO"))
+	   (AND (EQ END CELL)
+		(EDFAIL "LIST EMPTY"))
+	   (SETQ END (DO ((L CELL (CDR L)))
+			 ((EQ (CDR L) END) L)))))
+    (VALUES START END)))
+
 ;; A location specification is a list of commands.  In it, anything that is
 ;; not a command is searched for as if it were preceded by F.
 
 ;; Return the chain for the location SPEC.  NIL or (HERE) is the current one.
+;; If it ends with (x THRU y) or (x TO y), the chain is for the first element
+;; of the segment and the second value is the cell of the last one.
 (DEFUN EDLOCATE (SPEC CHAIN)
   (COND ((OR (NULL SPEC)
 	     (AND (NULL (CDR SPEC))
 		  (EDNAMEP (CAR SPEC) "HERE")))
 	 CHAIN)
-	(T (EDGO SPEC CHAIN 'LOCATE))))
+	(T (LET* ((BOX (LIST NIL))
+		  (NEW (LET ((*EDSEGMENT-BOX* BOX))
+			 (EDGO SPEC CHAIN 'LOCATE))))
+	     (VALUES NEW (CAR BOX))))))
 
 ;; Same, but if a command fails after others have moved, go on searching from
 ;; there.  Stops at a place where the search has already started.
 (DEFUN EDLOCATE-NEXT (SPEC CHAIN)
-  (DO ((SEEN NIL (CONS CHAIN SEEN)))
+  (DO ((*EDSEGMENT-BOX* NIL)
+       (SEEN NIL (CONS CHAIN SEEN)))
       (NIL)
     (MULTIPLE-VALUE-BIND (STATUS NEW MSG)
 	(EDRUN SPEC CHAIN 'LOCATE)
@@ -930,15 +993,17 @@ their value can't be written to a file:~{ ~S~}"
   (LET* ((TOP (CAAR CHAIN))
 	 ;; chains that start there are of no use outside
 	 (*EDUNFIND* *EDUNFIND*)
-	 (*EDPRINTED* *EDPRINTED*)
-	 (NEW (FUNCALL LOCATE
-		       SPEC
-		       (CONS (LIST TOP) (LIST NIL)))))
-    ;; / may have gone anywhere
-    (OR (EQ TOP (CAR (LAST (CAR NEW))))
-	(EDFAIL "NOT FOUND"))
-    (CONS (APPEND (BUTLAST (CAR NEW)) (CAR CHAIN))
-	  (APPEND (BUTLAST (CDR NEW)) (CDR CHAIN)))))
+	 (*EDPRINTED* *EDPRINTED*))
+    (MULTIPLE-VALUE-BIND (NEW END)
+	(FUNCALL LOCATE
+		 SPEC
+		 (CONS (LIST TOP) (LIST NIL)))
+      ;; / may have gone anywhere
+      (OR (EQ TOP (CAR (LAST (CAR NEW))))
+	  (EDFAIL "NOT FOUND"))
+      (VALUES (CONS (APPEND (BUTLAST (CAR NEW)) (CAR CHAIN))
+		    (APPEND (BUTLAST (CDR NEW)) (CDR CHAIN)))
+	      END))))
 
 ;; Return the cell of the element of CHAIN's current expression that is given
 ;; by SPEC: a number, from the end if negative, or a location inside of it.
@@ -978,14 +1043,33 @@ their value can't be written to a file:~{ ~S~}"
   (LET* ((CHAIN (COND ((EDTAILCHAIN CHAIN)
 		       (EDGO '(1) CHAIN 'BUILTIN))
 		      (T CHAIN)))
-	 (EXPR (EDEXPR (EDWITHIN #'EDLOCATE SPEC CHAIN))))
-    ;; A list becomes the current expression; an atom starts a tail
-    (EDGO (CONS (LIST '= EXPR)
-		(AND (CONSP EXPR)
+	 (EXPRS (MULTIPLE-VALUE-BIND (NEW END)
+		    (EDWITHIN #'EDLOCATE SPEC CHAIN)
+		  (COND (END
+			 (EDSEGMENT (EDCHAINCELL NEW) END))
+			(T (LIST (EDEXPR NEW)))))))
+    ;; A list becomes the current expression; an atom or segment starts a tail
+    (EDGO (CONS (CONS '= EXPRS)
+		(AND (CONSP (CAR EXPRS))
+		     (NULL (CDR EXPRS))
 		     (CDAR CHAIN)
 		     '(1)))
 	  CHAIN
 	  'BUILTIN)))
+
+;; Return the list ES with each * replaced by the elements of EXPRS.  If
+;; there is none, they are put at the end.
+(DEFUN EDEMBED (ES EXPRS)
+  (LABELS ((SPLICE (L)
+	     (COND ((NLISTP L)
+		    L)
+		   ((EQ (CAR L) '*)
+		    (APPEND EXPRS (SPLICE (CDR L))))
+		   (T (CONS (SPLICE (CAR L))
+			    (SPLICE (CDR L)))))))
+    (COND ((EDOCCURS '* ES)
+	   (SPLICE ES))
+	  (T (LIST (APPEND ES EXPRS))))))
 
 ;; Return the part of CHAIN that is still right after a change elsewhere.
 (DEFUN EDVALID (CHAIN)
@@ -1015,11 +1099,24 @@ their value can't be written to a file:~{ ~S~}"
       (EDFAIL "ILLEGAL COMMAND")))
 
 ;; Execute COMMAND at the location SPEC.  The edit chain does not change
-;; unless SPEC is NIL.
+;; unless SPEC is NIL.  If SPEC is a segment, COMMAND is for a list of it, except
+;; that B and A work before the first and after the last element, and in MBD *
+;; stands for all of the elements.
 (DEFUN EDAT (SPEC COMMAND CHAIN)
-  (LET ((NEW (EDGO (LIST COMMAND)
-		   (EDLOCATE SPEC CHAIN)
-		   'BUILTIN)))
+  (LET ((NEW (MULTIPLE-VALUE-BIND (START END)
+		 (EDLOCATE SPEC CHAIN)
+	       (EDGO (LIST (COND ((AND END (EQ (CAR COMMAND) 'MBD))
+				  (CONS '= (EDEMBED (CDR COMMAND)
+						    (EDSEGMENT (EDCHAINCELL START) END))))
+				 (T COMMAND)))
+		     (COND ((OR (NULL END)
+				(EQ (CAR COMMAND) 'B))
+			    START)
+			   ((EQ (CAR COMMAND) 'A)
+			    (CONS (CONS END (CDAR START))
+				  (CONS END (CDDR START))))
+			   (T (EDGROUP START END)))
+		     'BUILTIN))))
     (COND ((NULL SPEC)
 	   NEW)
 	  (T (EDLEAVE NEW)
@@ -1041,43 +1138,51 @@ their value can't be written to a file:~{ ~S~}"
   (LET* ((KEY (EDKEYWORD '(TO) L))
 	 (FROM-SPEC (LDIFF L KEY))
 	 (COM (CADR KEY))
-	 (FROM (EDLOCATE FROM-SPEC CHAIN))
-	 (DEST (EDLOCATE (CDDR KEY) CHAIN))
-	 (CELL (EDCHAINCELL FROM))
-	 (NAME (EDCOMNAME COM))
-	 NEW)
-    (OR (CDR KEY)
-	(EDFAIL "ILLEGAL COMMAND"))
-    (OR CELL
-	(EDFAIL "ON TOP LEVEL"))
-    ;; Is DEST inside of what is moved, or the same place and then not just
-    ;; next to it?
-    (DO ((CTLS (CAR DEST) (CDR CTLS))
-	 (CELLS (CDR DEST) (CDR CELLS)))
-	((NULL CTLS))
-      (AND (EQ CELL (CAR CELLS))
-	   (COND ((EQ CTLS (CAR DEST))
-		  (NOT (MEMBER NAME '(BEFORE AFTER A B))))
-		 ;; not if it is a tail
-		 (T (NOT (EQ (CAR CTLS) (CAR CELLS)))))
-	   (EDFAIL "DESTINATION IS INSIDE EXPRESSION BEING MOVED")))
-    (SETQ NEW (CASE NAME
-		(BEFORE (EDGO (LIST (LIST 'B (EDEXPR FROM))) DEST 'BUILTIN))
-		(AFTER (EDGO (LIST (LIST 'A (EDEXPR FROM))) DEST 'BUILTIN))
-		(OTHERWISE (EDGO (LIST (LIST COM (EDEXPR FROM))) DEST))))
-    ;; A leaves the expression before it current
-    (AND (NULL FROM-SPEC)
-	 (MEMBER NAME '(AFTER A))
-	 (SETQ NEW (EDGO '(NX UP) NEW 'BUILTIN)))
-    ;; It is already gone if the list that contained it was replaced
-    (AND (EQL (LENGTH (CAR FROM))
-	      (LENGTH (CAR (EDVALID FROM))))
-	 (EDGO '(DELETE) FROM 'BUILTIN))
-    ;; Stay here, or go along if it is the current expression that was moved
-    (EDLEAVE (COND (FROM-SPEC NEW)
-		   (T CHAIN)))
-    (EDVALID (COND (FROM-SPEC CHAIN)
-		   (T NEW)))))
+	 (NAME (EDCOMNAME COM)))
+    (MULTIPLE-VALUE-BIND (FROM END)
+	(EDLOCATE FROM-SPEC CHAIN)
+      (LET* ((DEST (EDLOCATE (CDDR KEY) CHAIN))
+	     (CELL (EDCHAINCELL FROM))
+	     EXPRS NEW)
+	(OR (CDR KEY)
+	    (EDFAIL "ILLEGAL COMMAND"))
+	(OR CELL
+	    (EDFAIL "ON TOP LEVEL"))
+	(SETQ EXPRS (EDSEGMENT CELL (OR END CELL)))
+	;; Is DEST inside of what is moved, or the same place and then not just
+	;; next to it?
+	(DO ((CTLS (CAR DEST) (CDR CTLS))
+	     (CELLS (CDR DEST) (CDR CELLS)))
+	    ((NULL CTLS))
+	  (AND (CAR CELLS)
+	       (TAILP (CAR CELLS) CELL)
+	       (NOT (TAILP (CAR CELLS) (CDR (OR END CELL))))
+	       (COND ((EQ CTLS (CAR DEST))
+		      (OR END
+			  (NOT (MEMBER NAME '(BEFORE AFTER A B)))))
+		     ;; not if it is a tail
+		     (T (NOT (EQ (CAR CTLS) (CAR CELLS)))))
+	       (EDFAIL "DESTINATION IS INSIDE EXPRESSION BEING MOVED")))
+	(SETQ NEW (CASE NAME
+		    (BEFORE (EDGO (LIST (CONS 'B EXPRS)) DEST 'BUILTIN))
+		    (AFTER (EDGO (LIST (CONS 'A EXPRS)) DEST 'BUILTIN))
+		    (OTHERWISE (EDGO (LIST (CONS COM EXPRS)) DEST))))
+	;; A leaves the expression before it current
+	(AND (NULL FROM-SPEC)
+	     (MEMBER NAME '(AFTER A))
+	     (SETQ NEW (EDGO '(NX UP) NEW 'BUILTIN)))
+	;; It is already gone if the list that contained it was replaced
+	(AND (EQL (LENGTH (CAR FROM))
+		  (LENGTH (CAR (EDVALID FROM))))
+	     (EDGO '(DELETE)
+		   (COND (END (EDGROUP FROM END))
+			 (T FROM))
+		   'BUILTIN))
+	;; Stay here, or go along if it is the current expression that was moved
+	(EDLEAVE (COND (FROM-SPEC NEW)
+		       (T CHAIN)))
+	(EDVALID (COND (FROM-SPEC CHAIN)
+		       (T NEW)))))))
 
 ;; Definitions of commands by the user are kept on the property lists:
 ;;     DEEDITA   for an atom: a form that returns the list of commands
@@ -1244,7 +1349,15 @@ their value can't be written to a file:~{ ~S~}"
      ;; The arguments may become part of S, so never use the originals:
      ;; they may be used again, or occur more than once (see MBD)
      (SETQ L (COPY-TREE (CDR L)))
-     (COND ((INTEGERP X)
+     ;; In a location this is a segment even if X is also a command, except for
+     ;; those with the keyword TO.  Elsewhere, (n TO x) is a replacement.
+     (COND ((AND (EQ MODE 'LOCATE)
+		 (EDSEGMENTP COMMAND)
+		 (NOT (MEMBER (EDCOMNAME X) '(MOVE CHANGE)))
+		 (NOT (AND (SYMBOLP X)
+			   (GET X 'DEEDITL))))
+	    (GO SEGMENT))
+	   ((INTEGERP X)
 	    (GO NUMCARX))
 	   ((NOT (SYMBOLP X))
 	    (GO UNKNOWN))
@@ -1288,11 +1401,7 @@ their value can't be written to a file:~{ ~S~}"
 		   (SUBCOMS (LIST 'UP (COND (L (CONS 1 L))
 					    (T 'LISPF4-DEL)))
 			    'BUILTIN))
-		(MBD (COND ((NOT (EDOCCURS '* L))
-			    (SETQ L (LIST (APPEND L '(*))))))
-		     (SUBCOMS (CONS (CONS '= (SUBST (COND ((EDTAILP) (CAR CL))
-							  (T CL))
-						    '* L))
+		(MBD (SUBCOMS (CONS (CONS '= (EDEMBED L (LIST (EDEXPR CHAIN))))
 				    (AND (CDR CTLS)
 					 '(1)))
 			      'BUILTIN))
@@ -1701,9 +1810,20 @@ their value can't be written to a file:~{ ~S~}"
      (GO NEXT)
      ;; COMMAND does not exist
      UNKNOWN
-     (COND ((EQ MODE 'LOCATE)
+     (COND ((EDSEGMENTP COMMAND)
+	    (GO SEGMENT))
+	   ((EQ MODE 'LOCATE)
 	    (SUBCOMS (LIST 'F COMMAND) 'BUILTIN)))
      (GO ILLG)
+     SEGMENT
+     (MULTIPLE-VALUE-SETQ (NEW TEMP)
+       (EDFIND-SEGMENT COMMAND CHAIN))
+     (COND ((AND *EDSEGMENT-BOX*
+		 (EQ MODE 'LOCATE)
+		 (NULL EDCOM))
+	    (RPLACA *EDSEGMENT-BOX* TEMP))
+	   (T (SETQ NEW (EDGROUP NEW TEMP))))
+     (GO SETCHAIN)
      LISPERR
      ;; Ignore the rest of a line that could not be read
      (AND (EQ TRAP 'READ)

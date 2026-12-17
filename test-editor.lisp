@@ -1481,6 +1481,67 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(A (B) (X)))
 
 ;;; ============================================================
+;;; 51. THRU and TO
+;;; ============================================================
+(format t "~%--- THRU and TO ---~%")
+
+(test-edits "DELETE THRU" '(A B C D E) '((DELETE (2 THRU 4)) OK) '(A E))
+(test-edits "DELETE TO" '(A B C D E) '((DELETE (2 TO 4)) OK) '(A D E))
+(test-edits "DELETE THRU the end" '(A B C D E) '((DELETE (3 THRU)) OK) '(A B))
+(test-edits "DELETE TO the end" '(A B C D E) '((DELETE (C TO)) OK) '(A B))
+(test-edits "DELETE with names" '(A (B C D E) F) '((DELETE (C THRU D)) OK) '(A (B E) F))
+(test-edits "DELETE forms" '(Z (F1 1) (F2 2) (F3 3)) '((DELETE (F1 THRU F2)) OK) '(Z (F3 3)))
+(test-edits "DELETE one element" '(A B C) '((DELETE (2 THRU 2)) OK) '(A C))
+(test-edits "DELETE all elements of a list" '(A (B C) D) '((DELETE 2 (1 THRU)) OK) '(A NIL D))
+(test-edits "DELETE with a number counted from a name"
+	    '(A B C D E) '((DELETE (B THRU 2)) OK) '(A D E))
+(test-edits "DELETE with $" '(X FAIL USER NOTE CURRENTFORM IS) '((DELETE (USER THRU CURR$)) OK)
+	    '(X FAIL IS))
+(test-edits "DELETE a segment at a location"
+	    '(A (COND B C D) E) '((DELETE COND (2 THRU 3)) OK) '(A (COND D) E))
+(test-edits "Segments with lists as locations"
+	    '(A (G1 1) (G2 (G3 2)) E) '((DELETE (((G1 --)) THRU ((G3 2)))) OK)
+	    '(A E))
+(test-edits "REPLACE" '(A B C D) '((REPLACE (2 THRU 3) WITH X Y Z) OK) '(A X Y Z D))
+(test-edits "INSERT BEFORE a segment" '(A B C D) '((INSERT X BEFORE (2 THRU 3)) OK) '(A X B C D))
+(test-edits "INSERT AFTER a segment" '(A B C D) '((INSERT X AFTER (2 THRU 3)) OK) '(A B C X D))
+(test-edits "INSERT FOR a segment" '(A B C D) '((INSERT X FOR (2 THRU 3)) OK) '(A X D))
+(test-edits "MOVE BEFORE" '(1A 2A 3A 4A 5A 6A 7A) '((MOVE (3 THRU 4) TO BEFORE 7) OK)
+	    '(1A 2A 5A 6A 3A 4A 7A))
+(test-edits "MOVE AFTER" '(1A 2A 3A 4A 5A) '((MOVE (4 THRU 5) TO AFTER 1) OK) '(1A 4A 5A 2A 3A))
+(test-edits "MOVE to next to it" '(1A 2A 3A 4A) '((MOVE (2 THRU 3) TO AFTER 1) OK) '(1A 2A 3A 4A))
+(test-edits "MOVE TO" '(LP (S 1) (Q 2) OUT (R 3)) '((MOVE (1 TO OUT) TO N HERE) OK)
+	    '(OUT (R 3) LP (S 1) (Q 2)))
+(test-edits "MOVE TO the end"
+	    '(PROG (V (R1 1) (R2 2)) X) '(2 (MOVE (2 TO) TO N (_ PROG)) (N G1) OK)
+	    '(PROG (V G1) X (R1 1) (R2 2)))
+(test-edits "MOVE over an element" '(1A 2A 3A 4A) '((MOVE (3 THRU 4) TO = 1) OK) '(3A 4A 2A))
+(test-batch-error "MOVE a segment into itself" '(A B (C) D) '(MOVE (2 THRU 3) TO AFTER C))
+(test-batch-error "MOVE a segment to its own middle" '(A B (C) D) '(MOVE (2 THRU 4) TO AFTER 3))
+(test-edits "EXTRACT"
+	    '(Z (COND ((A) (SETQ T1 X) W (SETQ T2 (CADR T1)) (GO S)) (T Y)))
+	    '((EXTRACT (SETQ THRU CADR) FROM COND) OK)
+	    '(Z (SETQ T1 X) W (SETQ T2 (CADR T1))))
+(test-edits "XTR" '(Z (COND (A B C D)) Y) '(2 (XTR (B THRU C)) OK) '(Z B C Y))
+(test-edits "EMBED"
+	    '(LAMBDA (X) (S1 X A) (S2 (CDR A)) (S3 A))
+	    '((EMBED (S1 TO) IN (MAP C (FUNCTION (LAMBDA (A) *)))) OK)
+	    '(LAMBDA (X) (MAP C (FUNCTION (LAMBDA (A) (S1 X A) (S2 (CDR A)) (S3 A))))))
+(test-edits "EMBED without *" '(A B C D) '((EMBED (2 THRU 3) IN PROGN) OK) '(A (PROGN B C) D))
+(test-edits "LC makes one list" '(A (B (C D) E (F G) I) J) '((LC (C THRU G)) (N X) OK)
+	    '(A (B ((C D) E (F G) X) I) J))
+(test-edits "LC with numbers" '(A B C D) '((LC (2 THRU 3)) (N X) OK) '(A (B C X) D))
+(test-edits "A segment by itself" '(A B C D) '((B1 THRU C) OK) '(A B C D))
+(test-edits "(n TO x) outside of a location is a replacement"
+	    '(LOOP FOR I X) '((4 TO 10) OK) '(LOOP FOR I TO 10))
+(test-batch-error "End before the start" '(A B C D) '(DELETE (3 THRU 2)))
+(test-batch-error "Nothing in the segment" '(A B C D) '(DELETE (3 TO 3)))
+(test-batch-error "End not found" '(A B C D) '(DELETE (2 THRU Q)))
+(test-batch-error "Past the end" '(A B C D) '(DELETE (2 THRU 5)))
+(test-edits "The position stays" '(A (B C D) E) '(2 (DELETE (2 THRU 3)) (N X) OK) '(A (B X) E))
+(test-edits "UNDO" '(A B C D E) '((MOVE (2 THRU 3) TO AFTER 5) UNDO OK) '(A B C D E))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
