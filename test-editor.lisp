@@ -1401,6 +1401,16 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (list *edunfind* *edprinted*))
 
 ;;; ============================================================
+;;; 50. Marks
+;;; ============================================================
+(format t "~%--- Marks ---~%")
+
+(edits '(A (B) C) 2 '(MARK OLD-MARK))
+(test-batch-error "A mark of another edit session" '(A (B) C) '(/ OLD-MARK) '(1 X))
+(test-edits "Setting a mark again" '(A (B) (C)) '(2 (MARK M) ! 3 (MARK M) ! (/ M) (1 X) OK)
+	    '(A (B) (X)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

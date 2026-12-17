@@ -562,6 +562,9 @@ their value can't be written to a file:~{ ~S~}"
 ;; The chains at the last two different places where something was printed
 (DEFVAR *EDPRINTED* NIL)
 
+;; The places saved by MARK in this edit session: ((name . chain) ...)
+(DEFVAR *EDMARKS* NIL)
+
 (DEFUN EDSMASH (X A B)
   (SETQ *EDLOG* (CONS (CONS X (CONS (CAR X) (CDR X)))
 		      *EDLOG*))
@@ -701,6 +704,7 @@ their value can't be written to a file:~{ ~S~}"
 		 (*EDUNDO* NIL)
 		 (*EDDEPTH* 0)
 		 (*EDINTERACTIVE* (NULL EDCOM))
+		 (*EDMARKS* NIL)
 		 (*EDUNFIND* NIL)
 		 (*EDPRINTED* NIL))
 	     (MULTIPLE-VALUE-BIND (STATUS CHAIN MSG)
@@ -1174,7 +1178,8 @@ their value can't be written to a file:~{ ~S~}"
 			  (T (GO ILLG))))
 		(MARK (COND ((AND (CAR L)
 				  (SYMBOLP (CAR L)))
-			     (SETF (GET (CAR L) 'EDITCHAIN) (CONS CTLS CELLS)))
+			     (SETQ *EDMARKS* (CONS (CONS (CAR L) CHAIN)
+						   *EDMARKS*)))
 			    (T (GO ILLG))))
 		((LC LCL)
 		 (COND ((NULL L)
@@ -1182,10 +1187,8 @@ their value can't be written to a file:~{ ~S~}"
 		 (EDJUMP (COND ((EQ (EDCOMNAME X) 'LC)
 				(EDLOCATE-NEXT L CHAIN))
 			       (T (EDWITHIN #'EDLOCATE-NEXT L CHAIN)))))
-		(/ (COND ((AND (SYMBOLP (CAR L))
-			       (SETQ TEMP
-				     (GET (CAR L) 'EDITCHAIN)))
-			  (EDJUMP TEMP))
+		(/ (COND ((SETQ TEMP (ASSOC (CAR L) *EDMARKS*))
+			  (EDJUMP (CDR TEMP)))
 			 (T (GO ILLG))))
 		;; The top level can only be replaced by one list
 		(= (COND ((AND (NULL (CDR CTLS))

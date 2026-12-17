@@ -98,7 +98,8 @@ Positioning the cexpr:
 	                 left out.  Ex.: (BELOW COND) goes to the clause of the
 	                 COND that cexpr is in.
 
-        (MARK atm)       Set atom atm to the current edit position.
+        (MARK atm)       Set atom atm to the current edit position.  This is
+	                 only known in the same edit session.
 	(/ atm)	         Go to position marked by atom atm
 
 	/                Go back to where the last big jump was made, such as F,
