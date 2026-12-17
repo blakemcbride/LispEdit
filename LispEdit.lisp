@@ -267,6 +267,14 @@
 		  (RPLACD P (CDR CELL))
 		  (RETURN T)))))))
 
+;; Editor commands are recognized by name so that they work no matter
+;; which package they were read in.  Returns the symbol of this package
+;; with the same name as X, or X itself if there is none.
+(DEFUN EDCOMNAME (X)
+  (OR (AND (SYMBOLP X)
+	   (FIND-SYMBOL (SYMBOL-NAME X) "LISPEDIT"))
+      X))
+
 (DEFUN EDITS (S-ORIG &REST EDCOM)
   (PROG (CL CTLS CELLS TEMP X A B L (S (COPY-TREE S-ORIG)))
      (AND (NLISTP S)
@@ -292,7 +300,7 @@
 			  (LIST L))
 		   EDCOM))
 	    (GO NEXT))
-	   (T (CASE X
+	   (T (CASE (EDCOMNAME X)
 		(R (NSUBST (CADR L)
 			   (CAR L) CL))
 		(N (NCONC CL L))
@@ -358,7 +366,7 @@
 		 (GO ILLG)))
      (OR (SETQ TEMP (INTH CL (CAR L)))
 	 (GO EMPTY))
-     (CASE X
+     (CASE (EDCOMNAME X)
        (LO (EDSMASH TEMP (CAAR TEMP)
 		    (CDAR TEMP)))
        (LI (EDSMASH TEMP
@@ -454,7 +462,7 @@
 		     (SETQ CL (CAR X))
 		     (SETQ CELLS (CONS X CELLS))
 		     (SETQ CTLS (CONS CL CTLS)))))
-	   (T (CASE X
+	   (T (CASE (EDCOMNAME X)
 		(P (EDITPR CL NIL 2 (EDTAILP)))
 		(PP (EDITPR CL T 2 (EDTAILP)))
 		(OK (RETURN (VALUES S 'OK)))

@@ -474,6 +474,35 @@
 	    '(A B C) '(2 (MARK M) ! (1) (/ M) (= X) OK) '(X C))
 
 ;;; ============================================================
+;;; 22. Commands read in another package
+;;; ============================================================
+(format t "~%--- Commands in another package ---~%")
+
+(defpackage "LISPEDIT-TEST" (:use "COMMON-LISP"))
+
+(cl:defun edit-from-string (input commands &optional (package "LISPEDIT-TEST"))
+  "Type COMMANDS at the editor with PACKAGE current.  Returns the values
+of EDITS, or END-OF-FILE if the commands did not leave the editor."
+  (let ((*package* (find-package package))
+	(*query-io* (make-two-way-stream (make-string-input-stream commands)
+					 (make-broadcast-stream))))
+    (handler-case (edits input)
+      (end-of-file () 'END-OF-FILE))))
+
+(test-equal "Atomic commands"
+	    '(A (X C) D)
+	    (edit-from-string '(A (B C) D) "P ! 2 UP 1 (1 LISPEDIT::X) OK "))
+(test-equal "List commands"
+	    '(A (B C) X)
+	    (edit-from-string '(A B C) "(BI 2 3) (N LISPEDIT::X) OK "))
+(test-equal "STOP exit type"
+	    'STOP
+	    (nth-value 1 (edit-from-string '(A B C) "(1) STOP ")))
+(test-equal "ESET command whose name is also an internal symbol"
+	    '(B C)
+	    (edit-from-string '(A B C) "(ESET TEMP (1)) TEMP OK "))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
