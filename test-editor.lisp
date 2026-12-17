@@ -956,6 +956,38 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "XTR of NIL" '(Z (A NIL)) '(2 (XTR 2) OK) '(Z NIL))
 
 ;;; ============================================================
+;;; 36. INSERT, REPLACE and DELETE
+;;; ============================================================
+(format t "~%--- INSERT, REPLACE and DELETE ---~%")
+
+(test-edits "INSERT BEFORE" '(PROG (X) (PRINT X)) '((INSERT LAB BEFORE PRINT) OK)
+	    '(PROG (X) LAB (PRINT X)))
+(test-edits "INSERT AFTER" '(A (B C) D) '((INSERT X Y AFTER 2) OK) '(A (B C) X Y D))
+(test-edits "INSERT AFTER at the end of a sublist"
+	    '(LAMBDA (X) (PROG (X) (F X))) '((INSERT (RETURN) AFTER PROG -1) OK)
+	    '(LAMBDA (X) (PROG (X) (F X) (RETURN))))
+(test-edits "INSERT FOR" '(A (B C) D) '((INSERT X Y FOR C) OK) '(A (B X Y) D))
+(test-edits "INSERT does not move" '(A (B C) D) '(2 (INSERT X AFTER 1) (N Y) OK)
+	    '(A (B X C Y) D))
+(test-edits "INSERT before cexpr keeps its position"
+	    '(A (B C) D) '(2 (INSERT X BEFORE ! 1) (N Y) OK) '(X A (B C Y) D))
+(test-edits "INSERT BEFORE HERE" '(A (B C) D) '(2 (INSERT X BEFORE HERE) (N Y) OK)
+	    '(A X (B C Y) D))
+(test-edits "REPLACE WITH" '(Z (COND (A B) (T C))) '((REPLACE COND -1 WITH (T D)) OK)
+	    '(Z (COND (A B) (T D))))
+(test-edits "REPLACE BY" '(A B C) '((REPLACE 2 BY X Y) OK) '(A X Y C))
+(test-edits "CHANGE TO" '(A (B C) D) '((CHANGE C TO X) OK) '(A (B X) D))
+(test-edits "REPLACE without a location" '(A (B C) D) '(2 (REPLACE WITH X) OK) '(A X D))
+(test-edits "REPLACE a list that contains cexpr"
+	    '(A (B (C)) D) '(2 2 (REPLACE ! 2 WITH X) (1 Q) OK) '(Q X D))
+(test-edits "DELETE at a location" '(A (B C) D) '((DELETE C) (3 X) OK) '(A (B) X))
+(test-edits "DELETE the form with a name" '(A (SETQ X Y) D) '((DELETE SETQ) OK) '(A D))
+(test-batch-error "INSERT without a keyword" '(A B C) '(INSERT X 2))
+(test-batch-error "REPLACE without a keyword" '(A B C) '(REPLACE 2 X))
+(test-batch-error "REPLACE at a location that does not exist" '(A B C) '(REPLACE Q WITH X))
+(test-edits "UNDO of INSERT" '(A (B C) D) '((INSERT X AFTER C) UNDO OK) '(A (B C) D))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

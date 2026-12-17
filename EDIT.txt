@@ -141,6 +141,20 @@ Expression editing:
 	                 element of a list, that list becomes NIL.
 	DELETE           Same as (=)
 
+  At another location (see Locations):
+
+	(INSERT e1 ... BEFORE loc)
+	(INSERT e1 ... AFTER loc)
+	(INSERT e1 ... FOR loc)
+	                 Like (B e1 ...), (A e1 ...) or (= e1 ...) at loc.
+	(REPLACE loc WITH e1 ...)
+	(CHANGE loc TO e1 ...)
+	                 Like (= e1 ...) at loc.
+	(DELETE loc)     Like (=) at loc.
+
+	These do not change cexpr, unless it is deleted.  If loc is left out,
+	the command works on cexpr.  HERE as loc also means cexpr.
+
   Global editing:
 
         S x              Set x to the current expression.

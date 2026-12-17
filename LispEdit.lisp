@@ -713,6 +713,54 @@ their value can't be written to a file:~{ ~S~}"
 	  CHAIN
 	  'BUILTIN)))
 
+;; Return the part of CHAIN that is still right after a change elsewhere.
+(DEFUN EDVALID (CHAIN)
+  (DO ((CTLS (CDR (REVERSE (CAR CHAIN))) (CDR CTLS))
+       (CELLS (CDR (REVERSE (CDR CHAIN))) (CDR CELLS))
+       (NEW (CONS (LAST (CAR CHAIN)) (LAST (CDR CHAIN))))
+       PARENT CELL)
+      ((NULL CTLS) NEW)
+    (SETQ PARENT (CAAR NEW))
+    (SETQ CELL (COND ((NLISTP PARENT)
+		      NIL)
+		     ;; a tail
+		     ((AND (CONSP (CAR CTLS))
+			   (EQ (CAR CTLS) (CAR CELLS)))
+		      (AND (NOT (EQ (CAR CTLS) PARENT))
+			   (TAILP (CAR CTLS) PARENT)
+			   (CAR CTLS)))
+		     (T (EDCELL (CAR CTLS) (CAR CELLS) PARENT))))
+    (OR CELL
+	(RETURN NEW))
+    (SETQ NEW (CONS (CONS (CAR CTLS) (CAR NEW))
+		    (CONS CELL (CDR NEW))))))
+
+;; Return the tail of L that starts with the first of the keywords KEYS.
+(DEFUN EDKEYWORD (KEYS L)
+  (OR (MEMBER-IF #'(LAMBDA (X) (MEMBER (EDCOMNAME X) KEYS)) L)
+      (EDFAIL "ILLEGAL COMMAND")))
+
+;; Execute COMMAND at the location SPEC.  The edit chain does not change
+;; unless SPEC is NIL.
+(DEFUN EDAT (SPEC COMMAND CHAIN)
+  (LET ((NEW (EDGO (LIST COMMAND)
+		   (EDLOCATE SPEC CHAIN)
+		   'BUILTIN)))
+    (COND ((NULL SPEC)
+	   NEW)
+	  (T (EDVALID CHAIN)))))
+
+;; L is (e1 ... BEFORE . location), or AFTER or FOR
+(DEFUN EDINSERT (L CHAIN)
+  (LET ((KEY (EDKEYWORD '(BEFORE AFTER FOR) L)))
+    (EDAT (CDR KEY)
+	  (CONS (CASE (EDCOMNAME (CAR KEY))
+		  (BEFORE 'B)
+		  (AFTER 'A)
+		  (OTHERWISE '=))
+		(LDIFF L KEY))
+	  CHAIN)))
+
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
 ;;     NIL      commands that are part of another command
@@ -852,6 +900,18 @@ their value can't be written to a file:~{ ~S~}"
 					 (T (- (CAR L))))
 				   CHAIN))
 		 (GO SETCHAIN))
+		(INSERT (SETQ NEW (EDINSERT L CHAIN))
+			(GO SETCHAIN))
+		((REPLACE CHANGE)
+		 (SETQ TEMP (EDKEYWORD (COND ((EQ (EDCOMNAME X) 'REPLACE) '(WITH BY))
+					     (T '(TO)))
+				       L))
+		 (SETQ NEW (EDAT (LDIFF L TEMP)
+				 (CONS '= (CDR TEMP))
+				 CHAIN))
+		 (GO SETCHAIN))
+		(DELETE (SETQ NEW (EDAT L '(=) CHAIN))
+			(GO SETCHAIN))
 		(ESET (COND (L (COND
 				 ((SYMBOLP (CAR L))
 				  (COND
