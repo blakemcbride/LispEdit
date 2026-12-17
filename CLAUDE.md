@@ -38,8 +38,11 @@ All code lives in the `LISPEDIT` package which shadows `DEFUN`, `DEFMACRO`, and 
 
 ```lisp
 (load "LispEdit.lisp")
+(shadowing-import '(lispedit:defun lispedit:defmacro lispedit:load))
 (use-package :lispedit)
 ```
+
+The `shadowing-import` must come first; without it `use-package` signals a name conflict with `COMMON-LISP`.
 
 ## Exported Symbols
 

@@ -502,6 +502,13 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(B C)
 	    (edit-from-string '(A B C) "(ESET TEMP (1)) TEMP OK "))
 
+(test-equal "Documented way to use the package"
+	    '(T DEFUN)
+	    (let ((pkg (make-package "LISPEDIT-TEST-2" :use '("COMMON-LISP"))))
+	      (shadowing-import '(defun defmacro load) pkg)
+	      (list (use-package "LISPEDIT" pkg)
+		    (find-symbol "DEFUN" pkg))))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

@@ -5,6 +5,15 @@ This code was taken from the LISPF4 project and was enhanced and
 converted to Common Lisp by Blake McBride.  The LISPF4 editor is an
 implementation of the structure editor that came with InterLisp.
 
+To load the editor and make it available in the current package:
+
+        (load "LispEdit.lisp")
+        (shadowing-import '(lispedit:defun lispedit:defmacro lispedit:load))
+        (use-package :lispedit)
+
+The shadowing-import is required, and must come first, because those
+three names replace the standard Common Lisp ones.
+
 In order for editing of functions to work, they must have been defined
 using the "defun" or "defmacro" defined in this package.
 
