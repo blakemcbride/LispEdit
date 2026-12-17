@@ -271,9 +271,9 @@
 (test-edits "NX from tail position (no modification)"
 	    '(A (B C) D) '(2 UP NX 0 OK) '(A (B C) D))
 
-;; After 2 UP NX, CL is the tail ((D E)). Descend into 1 to modify (D E).
+;; NX from a tail goes to the next element, not to the next tail.
 (test-edits "NX after descent then modify"
-	    '(A (B C) (D E)) '(2 UP NX 1 (1 X) 0 0 OK) '(A (B C) (X E)))
+	    '(A (B C) (D E)) '(2 UP NX (1 X) 0 (1 A) OK) '(A (B C) (X E)))
 
 ;;; ============================================================
 ;;; 14. UP command
@@ -832,6 +832,24 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-equal "OK in a user command"
 	    '((X B C) OK)
 	    (multiple-value-list (edits '(A B C) '(ESET DONE (1 X) OK) 'DONE '(2 Y))))
+
+;;; ============================================================
+;;; 32. BK and NX
+;;; ============================================================
+(format t "~%--- BK and NX ---~%")
+
+(test-edits "BK" '(A (B) C) '(3 BK (1 X) OK) '(A (X) C))
+(test-edits "BK from a tail" '(A (B) C) '(F C BK (1 X) OK) '(A (X) C))
+(test-edits "NX after F of an atom" '(A B (C) D) '(F B NX (1 X) OK) '(A B (X) D))
+(test-edits "BK from a repeated atom" '(A B A C) '(3 BK (= Z) OK) '(A Z A C))
+(test-edits "(NX n)" '(A B C D) '(1 (NX 2) (= X) OK) '(A B X D))
+(test-edits "(BK n)" '(A B C D) '(4 (BK 2) (= X) OK) '(A X C D))
+(test-edits "(NX -n)" '(A B C D) '(4 (NX -3) (= X) OK) '(X B C D))
+(test-edits "0 after NX from a tail" '(A B C D) '(3 UP NX 0 (1 X) OK) '(X B C D))
+(test-batch-error "BK at the start" '(A B C) 1 'BK)
+(test-batch-error "(NX n) too far" '(A B C) 1 '(NX 3))
+(test-batch-error "(NX 0)" '(A B C) 1 '(NX 0))
+(test-batch-error "BK at the top level" '(A B C) 'BK)
 
 ;;; ============================================================
 ;;; Summary

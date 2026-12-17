@@ -331,6 +331,50 @@ their value can't be written to a file:~{ ~S~}"
 	    (RETURN TEMP))
 	   (T (GO LOOP)))))
 
+;; An error found by a function that is called by a command.
+(DEFINE-CONDITION EDITOR-ERROR (ERROR)
+  ((MSG :INITARG :MSG :READER EDITOR-ERROR-MSG))
+  (:REPORT (LAMBDA (C S)
+	     (PRINC (EDITOR-ERROR-MSG C) S))))
+
+(DEFUN EDFAIL (MSG)
+  (ERROR 'EDITOR-ERROR :MSG MSG))
+
+;; True if the current expression of CHAIN is a tail.
+(DEFUN EDTAILCHAIN (CHAIN)
+  (AND (CONSP (CAAR CHAIN))
+       (EQ (CAAR CHAIN) (CADR CHAIN))))
+
+;; The cell of the current expression of CHAIN, or of its first element if it
+;; is a tail.  NIL at the top level.
+(DEFUN EDCHAINCELL (CHAIN)
+  (COND ((NULL (CDAR CHAIN))
+	 NIL)
+	((EDTAILCHAIN CHAIN)
+	 (CAAR CHAIN))
+	(T (EDCELL (CAAR CHAIN) (CADR CHAIN) (CADAR CHAIN)))))
+
+;; Return the chain for the N'th expression after the current one in the
+;; list that contains it.  N may be negative.
+(DEFUN EDSTEP (N CHAIN)
+  (LET ((CELL (EDCHAINCELL CHAIN))
+	(CTLS (CDAR CHAIN))
+	(CELLS (CDDR CHAIN)))
+    (DO ()
+	((NOT (EDTAILCHAIN (CONS CTLS CELLS))))
+      (SETQ CTLS (CDR CTLS))
+      (SETQ CELLS (CDR CELLS)))
+    (SETQ CELL (AND CELL
+		    (INTH (CAR CTLS)
+			  (+ 1 N (- (EDLENGTH (CAR CTLS))
+				    (EDLENGTH CELL))))))
+    (COND (CELL
+	   (CONS (CONS (CAR CELL) CTLS)
+		 (CONS CELL CELLS)))
+	  ((< N 0)
+	   (EDFAIL "NO PREVIOUS EXPRESSION"))
+	  (T (EDFAIL "NO NEXT EXPRESSION")))))
+
 (DEFUN EDITPR (X PP DEPTH TAIL)
   (LET ((*PRINT-LEVEL* DEPTH)
 	(*PRINT-PRETTY* PP))
@@ -602,6 +646,14 @@ their value can't be written to a file:~{ ~S~}"
 		(LISPF4-A (COND ((NLISTP CL)
 				 (GO EMPTY)))
 			  (EDRPLACD CL (NCONC L (CDR CL))))
+		((NX BK)
+		 (COND ((OR (NOT (INTEGERP (CAR L)))
+			    (ZEROP (CAR L)))
+			(GO ILLG)))
+		 (SETQ NEW (EDSTEP (COND ((EQ (EDCOMNAME X) 'NX) (CAR L))
+					 (T (- (CAR L))))
+				   CHAIN))
+		 (GO SETCHAIN))
 		(ESET (COND (L (COND
 				 ((SYMBOLP (CAR L))
 				  (COND
@@ -773,18 +825,10 @@ their value can't be written to a file:~{ ~S~}"
 		(! (SETQ CTLS (LAST CTLS))
 		   (SETQ CELLS (LAST CELLS))
 		   (SETQ CL (CAR CTLS)))
-		(NX (COND ((NULL (CDR CTLS))
-			   (EDMSG "NO NEXT EXPRESSION")))
-		    (SETQ TEMP
-			  (COND ((EDTAILP) CL)
-				(T (EDCELL CL (CAR CELLS) (CADR CTLS)))))
-		    (COND ((NLISTP (CDR TEMP))
-			   (EDMSG "NO NEXT EXPRESSION")))
-		    (SETQ CL
-			  (COND ((EDTAILP) (CDR TEMP))
-				(T (CADR TEMP))))
-		    (SETQ CTLS (CONS CL (CDR CTLS)))
-		    (SETQ CELLS (CONS (CDR TEMP) (CDR CELLS))))
+		(NX (SETQ NEW (EDSTEP 1 CHAIN))
+		    (GO SETCHAIN))
+		(BK (SETQ NEW (EDSTEP -1 CHAIN))
+		    (GO SETCHAIN))
 		(? (EDITPR CL NIL 100 (EDTAILP)))
 		(?? (EDITPR CL T 100 (EDTAILP)))
 		(S (SETQ A (COM-READ EDCOM))
@@ -801,7 +845,9 @@ their value can't be written to a file:~{ ~S~}"
 	  (LISTEN *QUERY-IO*)
 	  (READ-LINE *QUERY-IO* NIL))
      (SETQ TRAP NIL)
-     (EDMSG (FORMAT NIL "ERROR: ~A" ERR))
+     (EDMSG (COND ((TYPEP ERR 'EDITOR-ERROR)
+		   (EDITOR-ERROR-MSG ERR))
+		  (T (FORMAT NIL "ERROR: ~A" ERR))))
      ILLG (EDMSG "ILLEGAL COMMAND")
      TOP  (EDMSG "ON TOP LEVEL")
      EMPTY

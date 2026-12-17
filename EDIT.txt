@@ -63,6 +63,8 @@ Positioning the cexpr:
 	0                ascend one level.
         NX               next expression
 	                 (descend to the next element one level above)
+	BK               previous expression
+	(NX n)  (BK n)   n times NX or BK
         UP               Ascend one level but only display elements to the
 	                 right of the original cexpr.  No effect if cexpr is
 	                 already such a tail.
