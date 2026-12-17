@@ -137,7 +137,8 @@ Parenthesis manipulation:
 
 Evaluation:
 
-	E expr           Evaluate expression expr.
+	E expr           Evaluate expression expr.  If it signals an error,
+	                 the error is printed and editing continues.
 
 	(ESET x c1...)   Sets atom x to the edit commands c1...
 	x                Executes the edit commands associates with atom x.

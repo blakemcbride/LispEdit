@@ -117,7 +117,10 @@
      (COND ((NULL ,CMD)
 	    (PRINC "EDIT> " *QUERY-IO*)
 	    (FINISH-OUTPUT *QUERY-IO*)
-	    (RETURN (READ *QUERY-IO*)))
+	    (SETQ TRAP 'READ)
+	    (SETQ RET (READ *QUERY-IO*))
+	    (SETQ TRAP T)
+	    (RETURN RET))
 	   (T (SETQ RET (CAR ,CMD))
 	      (SETQ ,CMD (CDR ,CMD))
 	      (RETURN RET)))))
@@ -305,16 +308,45 @@
       X))
 
 (DEFUN EDITS (S-ORIG &REST EDCOM)
+  (LET ((HANDLER NIL))
+    (HANDLER-BIND ((ERROR #'(LAMBDA (C)
+			      (AND HANDLER
+				   (FUNCALL HANDLER C)))))
+      (EDITS1 S-ORIG
+	      EDCOM
+	      #'(LAMBDA (FN)
+		  (SETQ HANDLER FN))))))
+
+;; The editor itself.  SET-HANDLER is called with a function that is to be
+;; called with any error that is signalled.  If TRAP allows it, that
+;; function reports the error and goes on with the next command:
+;;     T      trap all errors
+;;     READ   reading from the user: only trap errors in what was typed.
+;;            Others, like end of file, would just occur again.
+;;     NIL    trap nothing
+(DEFUN EDITS1 (S-ORIG EDCOM SET-HANDLER)
   (PROG (CL CTLS CELLS TEMP X A B L (S (COPY-TREE S-ORIG))
-	     (BATCH (CONSP EDCOM)))
+	     (BATCH (CONSP EDCOM))
+	     TRAP ERR OLD-CTLS OLD-CELLS)
      (AND (NLISTP S)
 	  (PRINT "NOT EDITABLE")
 	  (RETURN (VALUES NIL 'CANT-EDIT)))
+     (FUNCALL SET-HANDLER
+	      #'(LAMBDA (C)
+		  (COND ((OR (EQ TRAP T)
+			     (AND (EQ TRAP 'READ)
+				  (TYPEP C '(OR PARSE-ERROR PACKAGE-ERROR))
+				  (NOT (TYPEP C 'END-OF-FILE))))
+			 (SETQ ERR C)
+			 (GO LISPERR)))))
      START
      (SETQ CL S)
      (SETQ CTLS (LIST CL))
      (SETQ CELLS (LIST NIL))
      NEXT
+     (SETQ TRAP T)
+     (SETQ OLD-CTLS CTLS)
+     (SETQ OLD-CELLS CELLS)
      ;; All of the supplied commands were executed
      (AND BATCH
 	  (NULL EDCOM)
@@ -576,6 +608,16 @@
 					 EDCOM)))
 				 (T (GO ILLG)))))))
      (GO NEXT)
+     LISPERR
+     ;; Ignore the rest of a line that could not be read
+     (AND (EQ TRAP 'READ)
+	  (LISTEN *QUERY-IO*)
+	  (READ-LINE *QUERY-IO* NIL))
+     (SETQ TRAP NIL)
+     (SETQ CTLS OLD-CTLS)
+     (SETQ CELLS OLD-CELLS)
+     (SETQ CL (CAR CTLS))
+     (EDMSG (FORMAT NIL "ERROR: ~A" ERR))
      ILLG (EDMSG "ILLEGAL COMMAND")
      TOP  (EDMSG "ON TOP LEVEL")
      EMPTY

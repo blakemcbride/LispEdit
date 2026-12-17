@@ -601,6 +601,38 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	      (get-output-stream-string out)))
 
 ;;; ============================================================
+;;; 25. Lisp errors do not leave the editor
+;;; ============================================================
+(format t "~%--- Lisp errors ---~%")
+
+(test-batch-error "E signals an error in a list of commands"
+		  '(A B C) '(1 X) 'E '(error "x") '(2 Y))
+(test-equal "E signals an error at the terminal"
+	    '(A (X C))
+	    (edit-from-string '(A (B C)) "2 E (error \"x\") (1 X) OK " "LISPEDIT"))
+(test-equal "E may handle its own errors"
+	    '(X B)
+	    (edit-from-string '(A B) "E (ignore-errors (error \"x\")) (1 X) OK "
+			      "LISPEDIT"))
+(test-equal "Malformed command"
+	    '(X B C)
+	    (edit-from-string '(A B C) "(BI . 2) (1 X) OK " "LISPEDIT"))
+(test-equal "Unreadable command: rest of the line is ignored"
+	    '(A X C)
+	    (edit-from-string '(A B C)
+			      (format nil "(1 no-such-pkg::y) (1 Z) OK~%(2 X) OK ")
+			      "LISPEDIT"))
+(test-equal "End of input still leaves the editor"
+	    'END-OF-FILE
+	    (edit-from-string '(A B C) "(1 X) " "LISPEDIT"))
+(test-equal "End of input in the middle of a command"
+	    'END-OF-FILE
+	    (edit-from-string '(A B C) "(1 X" "LISPEDIT"))
+(test-equal "End of input while reading an argument"
+	    'END-OF-FILE
+	    (edit-from-string '(A B C) "F" "LISPEDIT"))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
