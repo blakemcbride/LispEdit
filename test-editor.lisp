@@ -1169,6 +1169,9 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	      (handler-case (load fname)
 		(file-error () 'ERROR))))
 
+(test-equal "NOT EDITABLE is printed like other messages"
+	    (format nil "NOT EDITABLE~%") (output-of #'(lambda () (edits 'A))))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

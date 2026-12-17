@@ -660,7 +660,8 @@ their value can't be written to a file:~{ ~S~}"
 
 (DEFUN EDITS (S-ORIG &REST EDCOM)
   (COND ((NLISTP S-ORIG)
-	 (PRINT "NOT EDITABLE")
+	 (PRINC "NOT EDITABLE" *QUERY-IO*)
+	 (TERPRI *QUERY-IO*)
 	 (VALUES NIL 'CANT-EDIT))
 	(T (LET ((S (COPY-TREE S-ORIG))
 		 (*EDLOG* NIL)
