@@ -163,9 +163,10 @@
 	(OK (REMPROP ',FN 'EDIT-SAVE)
 	    (SETF (GET ',FN 'FNCELL) RESULT)
 	    (CASE (CAR RESULT)
+	      ;; Use DEFUN so that the body is in a block named FN
 	      (LAMBDA
-;		  (SETF (SYMBOL-FUNCTION ',FN) (COERCE RESULT 'FUNCTION)))
-		  (SETF (SYMBOL-FUNCTION ',FN) (COMPILE NIL RESULT)))
+	       (EVAL (CONS 'DEFUN (CONS ',FN (CDR RESULT))))
+	       (COMPILE ',FN))
 	      (MACRO
 	       (EVAL (CONS 'DEFMACRO (CONS ',FN (CDR RESULT)))))))
 	(SAVE (SETF (GET ',FN 'EDIT-SAVE) RESULT)))

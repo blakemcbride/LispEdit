@@ -692,6 +692,22 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "(BI n n)" '(A B C D) '((BI 3 3) OK) '(A B (C) D))
 
 ;;; ============================================================
+;;; 29. EDITF
+;;; ============================================================
+(format t "~%--- EDITF ---~%")
+
+(defun block-fn (x)
+  "Doc"
+  (declare (ignorable x))
+  (if x (return-from block-fn 1))
+  2)
+(editf block-fn '(r 1 10))
+(test-equal "EDITF keeps the block, documentation and declarations"
+	    '(10 2 "Doc" T)
+	    (list (block-fn t) (block-fn nil) (documentation 'block-fn 'function)
+		  (compiled-function-p #'block-fn)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
