@@ -1328,8 +1328,36 @@ their value can't be written to a file:~{ ~S~}"
       (EDFAIL "NO PLACE TO GO BACK TO"))
   (EDVALID OLD))
 
+;; Let the user give commands, starting at CHAIN, in the middle of another
+;; command.  Returns the chain at the end.  UNDO there only undoes what was
+;; changed there; afterwards all of it belongs to the other command.
+(DEFUN EDTTY (CHAIN)
+  (LET ((LOG NIL)
+	(STATUS NIL))
+    (LET ((*EDLOG* NIL)
+	  (*EDUNDO* NIL)
+	  (*EDINTERACTIVE* T)
+	  (*EDSEGMENT-BOX* NIL))
+      (PRINC "TTY:" *QUERY-IO*)
+      (TERPRI *QUERY-IO*)
+      (DO ()
+	  ((MEMBER STATUS '(OK STOP)))
+	(MULTIPLE-VALUE-SETQ (STATUS CHAIN)
+	  (EDRUN NIL CHAIN 'TTY))
+	(COND ((EQ STATUS 'SAVE)
+	       (PRINC "SAVE IS NOT POSSIBLE IN TTY - USE OK OR STOP" *QUERY-IO*)
+	       (TERPRI *QUERY-IO*))))
+      (DOLIST (ENTRY *EDUNDO*)
+	(AND (CONSP ENTRY)
+	     (SETQ LOG (APPEND LOG (CDDR ENTRY))))))
+    (SETQ *EDLOG* (APPEND LOG *EDLOG*))
+    (AND (EQ STATUS 'STOP)
+	 (EDFAIL "STOPPED"))
+    CHAIN))
+
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
+;;     TTY      called by EDTTY: read commands from the user
 ;;     NIL      commands that are part of another command
 ;;     BUILTIN  same, but ignore commands defined by the user
 ;;     LOCATE   a location: search for anything that is not a command
@@ -1360,8 +1388,9 @@ their value can't be written to a file:~{ ~S~}"
 ;;     NIL    trap nothing
 (DEFUN EDRUN1 (EDCOM CHAIN MODE SET-HANDLER)
   (PROG (CL CTLS CELLS TEMP X A B L
-	     (BATCH (OR (NOT (EQ MODE 'TOP))
-			(CONSP EDCOM)))
+	     (BATCH (COND ((EQ MODE 'TTY) NIL)
+			  ((EQ MODE 'TOP) (CONSP EDCOM))
+			  (T T)))
 	     ;; for commands that are arguments of a command
 	     (SUBMODE (AND (EQ MODE 'BUILTIN)
 			   'BUILTIN))
@@ -1380,7 +1409,7 @@ their value can't be written to a file:~{ ~S~}"
      (COND ((EQ STATUS 'ERROR)
 	    (GO FAIL))
 	   (STATUS
-	    (AND (EQ MODE 'TOP)
+	    (AND (MEMBER MODE '(TOP TTY))
 		 (EDFINISH NAME CHAIN))
 	    (RETURN (VALUES STATUS NEW))))
      ;; NEW is the new edit chain
@@ -1391,7 +1420,7 @@ their value can't be written to a file:~{ ~S~}"
      NEXT
      (SETQ TRAP T)
      ;; CHAIN is still the one from before the last command
-     (AND (EQ MODE 'TOP)
+     (AND (MEMBER MODE '(TOP TTY))
 	  (EDFINISH NAME CHAIN))
      (SETQ CHAIN (CONS CTLS CELLS))
      (SETQ OLD-LOG *EDLOG*)
@@ -1786,6 +1815,8 @@ their value can't be written to a file:~{ ~S~}"
 				(EQ (CAR *EDUNDO*) 'BLOCK)))
 			 (SETQ NEW (EDUNDO1)))
 		       (GO SETCHAIN))
+		(TTY (SETQ NEW (EDTTY CHAIN))
+		     (GO SETCHAIN))
 		(TEST (COND (*EDLOG* (GO ILLG)))
 		      (SETQ *EDUNDO* (CONS 'BLOCK *EDUNDO*)))
 		(UNBLOCK (COND (*EDLOG* (GO ILLG))

@@ -331,6 +331,13 @@ Control:
 	If one of the commands in cmds or c1 ... fails, the changes made by
 	that list of commands are undone.
 
+	TTY              Stops in the middle of a command or list of commands and
+	                 asks for commands.  After OK it goes on from the place
+	                 reached.  After STOP, the whole command fails and has
+	                 no effect.  Ex.: (MOVE 3 TO AFTER COND TTY) finds the
+	                 next COND and lets you go to the right place in it.
+	                 UNDO only undoes what was changed since TTY.
+
 Defining commands:
 
 	(M x c1 ...)     Defines x as a command that executes c1 ...
@@ -381,5 +388,6 @@ Notes on Common Lisp adaptation:
         Similarly, LISPF4 used (\ atm) to go to a marked position.
         Since "\" is the escape character in Common Lisp, this has
         been changed to (/ atm).  For the same reason Interlisp's \ and \P
-        are / and /P.  Interlisp's left arrow is _ here, and ## is CEXPR.
+        are / and /P.  Interlisp's left arrow is _ here, ## is CEXPR, and TTY:
+        is TTY.
 

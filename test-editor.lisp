@@ -1639,6 +1639,45 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
       (remprop name 'deeditl))))
 
 ;;; ============================================================
+;;; 54. TTY
+;;; ============================================================
+(format t "~%--- TTY ---~%")
+
+(test-equal "TTY in a location" '(A (COND (B) (C X)) D)
+	    (edit-from-string '(A X (COND (B) (C)) D)
+			      "(MOVE 2 TO AFTER COND TTY) 3 1 OK OK " "LISPEDIT"))
+(test-equal "TTY in a list of commands" '(X (Y C) Z)
+	    (let ((*query-io* (make-two-way-stream (make-string-input-stream "2 (1 Y) OK ")
+						   (make-broadcast-stream))))
+	      (edits '(A (B C) D) '(1 X) 'TTY 0 '(3 Z))))
+(test-equal "STOP in TTY makes the command fail" '(A X (COND (B)) Z)
+	    (edit-from-string '(A X (COND (B)) D)
+			      "(MOVE 2 TO AFTER COND TTY) (N Q) STOP (4 Z) OK " "LISPEDIT"))
+(test-equal "Errors in TTY do not leave it" '(A (COND (B) X) D)
+	    (edit-from-string '(A X (COND (B)) D)
+			      "(MOVE 2 TO AFTER COND TTY) 9 (FOO) E (error \"x\") 2 OK OK "
+			      "LISPEDIT"))
+(test-equal "UNDO in TTY" '(A (B Y) D)
+	    (edit-from-string '(A (B C) D)
+			      "(COMSQ 2 TTY) (1 X) UNDO UNDO (2 Y) OK OK " "LISPEDIT"))
+(test-equal "UNDO of a command with TTY undoes all of it" '(A (B C) Z)
+	    (edit-from-string '(A (B C) D)
+			      "(COMSQ (1 X) TTY (3 Z)) 2 (1 Q) (2 R) 0 OK UNDO (3 Z) OK "
+			      "LISPEDIT"))
+(test-equal "The outer edit goes on where TTY ended" '(A (X C) D)
+	    (edit-from-string '(A (B C) D) "TTY 2 OK (1 X) OK " "LISPEDIT"))
+(test-equal "TTY in TTY" '(A (B (X)) D)
+	    (edit-from-string '(A (B (C)) D) "TTY 2 TTY 2 OK (1 X) OK OK " "LISPEDIT"))
+(test-equal "SAVE in TTY goes on" '(X B)
+	    (edit-from-string '(A B) "TTY SAVE (1 X) OK OK " "LISPEDIT"))
+(test-equal "ORR goes on after STOP in TTY" '(A Y)
+	    (edit-from-string '(A B) "(ORR (TTY) ((2 Y))) (1 X) STOP OK " "LISPEDIT"))
+(test-equal "End of input in TTY" 'END-OF-FILE
+	    (edit-from-string '(A B) "TTY (1 X) " "LISPEDIT"))
+(test-equal "User commands in TTY" '(A B Z)
+	    (edit-from-string '(A B) "(M ADDZ (N Z)) TTY ADDZ OK (M ADDZ) OK " "LISPEDIT"))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
