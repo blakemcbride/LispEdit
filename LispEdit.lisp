@@ -97,8 +97,17 @@
 	   (TERPRI S)))
     FNAME))
 
-(DEFMACRO INTH (L N)
-  `(NTHCDR (1- ,N) ,L))
+;; Return the tail of L that starts with its N'th element (from 1), or
+;; NIL if there is no such element.  L may be an atom.
+(DEFUN INTH (L N)
+  (COND ((< N 1)
+	 NIL)
+	(T (DO ((L L (CDR L))
+		(N N (1- N)))
+	       ((OR (ATOM L)
+		    (EQL N 1))
+		(AND (CONSP L)
+		     L))))))
 
 (DEFMACRO NLISTP (X)
   `(NOT (CONSP ,X)))
@@ -202,7 +211,8 @@
 
 (DEFUN EDFIND1ST (A S TRC CELLS)
   (PROG (TEMP CELL)
-     (COND ((SETQ TEMP (MEMBER A (CDR S)))
+     (COND ((NLISTP S))		; nothing inside, just look after it
+	   ((SETQ TEMP (MEMBER A (CDR S)))
 	    (RETURN (CONS (CONS TEMP TRC)
 			  (CONS TEMP CELLS))))
 	   ((SETQ TEMP
@@ -311,7 +321,9 @@
 	   (T (CASE (EDCOMNAME X)
 		(R (NSUBST (CADR L)
 			   (CAR L) CL))
-		(N (NCONC CL L))
+		(N (COND ((NLISTP CL)
+			  (GO EMPTY)))
+		   (NCONC CL L))
 		(US (COND ((SETQ TEMP
 				 (COPY-TREE (GET (CAR L) 'EDITVALUE)))
 			   (SETQ EDCOM
@@ -411,6 +423,8 @@
      NUMCARX
      (COND ((ZEROP X)
 	    (GO ILLG))
+	   ((NLISTP CL)
+	    (GO EMPTY))
 	   ((< X 0)
 	    (COND ((EQL X -1)
 		   (SETQ L
@@ -428,8 +442,6 @@
 			      (CAR L)
 			      (NCONC (CDR L)
 				     (CDR CL))))
-		  ((NLISTP CL)
-		   (GO EMPTY))
 		  ((NLISTP (CDR CL))
 		   ;; Last element -- go up and delete cexpr from parent
 		   (COND ((NULL (CDR CTLS))
@@ -461,6 +473,8 @@
 		   (SETQ CTLS (CDR CTLS))
 		   (SETQ CELLS (CDR CELLS))
 		   (SETQ CL (CAR CTLS)))
+		  ((NLISTP CL)
+		   (GO EMPTY))
 		  (T (AND (< X 0)
 			  (SETQ X
 				(+ (LENGTH CL) 1 X)))

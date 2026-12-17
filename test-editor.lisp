@@ -546,6 +546,32 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (edit-from-string '(A B C) "(FOO) (1 X) OK " "LISPEDIT"))
 
 ;;; ============================================================
+;;; 24. Commands that do not fit the current expression
+;;; ============================================================
+(format t "~%--- Argument checks ---~%")
+
+(test-batch-error "-n before the first element" '(A B C) -4)
+(test-batch-error "-n far before the first element" '(A B C) -5)
+(test-batch-error "n in an atom" '(A B C) 2 2)
+(test-batch-error "1 in an atom" '(A B C) 2 1)
+(test-batch-error "-n in an atom" '(A B C) 2 -1)
+(test-batch-error "(n) in an atom" '(A B C) 2 '(2))
+(test-batch-error "(1) in an atom" '(A B C) 2 '(1))
+(test-batch-error "(1 x) in an atom" '(A B C) 2 '(1 X))
+(test-batch-error "(-1 x) in an atom" '(A B C) 2 '(-1 X))
+(test-batch-error "(-2 x) in an atom" '(A B C) 2 '(-2 X))
+(test-batch-error "(N x) in an atom" '(A B C) 2 '(N X))
+(test-batch-error "(N x) in NIL" '(A NIL C) 2 '(N X))
+(test-batch-error "(BI n) in an atom" '(A B C) 2 '(BI 2))
+(test-batch-error "F fails from an atom" '(A B C) 2 'F 'A)
+(test-edits "F from an atom looks after it"
+	    '(A B C) '(2 F C (1 X) OK) '(A B X))
+(test-edits "F from an atom in a sublist looks in the rest"
+	    '(A (B C) (D E)) '(2 1 F E (1 X) OK) '(A (B C) (D X)))
+(test-edits "-n reaches the first element"
+	    '((A) B C) '(-3 (1 X) OK) '((X) B C))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
