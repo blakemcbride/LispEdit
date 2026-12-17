@@ -633,6 +633,18 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (edit-from-string '(A B C) "F" "LISPEDIT"))
 
 ;;; ============================================================
+;;; 26. R command
+;;; ============================================================
+(format t "~%--- R command ---~%")
+
+(test-edits "(R NIL x) replaces elements, not list ends"
+	    '(A NIL (B NIL) C) '((R NIL X) OK) '(A X (B X) C))
+(test-edits "R replaces a dotted end" '(A (B C) (B . C)) '((R C D) OK)
+	    '(A (B D) (B . D)))
+(test-edits "R does not look inside the replacement"
+	    '(A B . A) '((R A (A A)) OK) '((A A) B A A))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
