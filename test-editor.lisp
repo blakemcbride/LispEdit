@@ -1605,6 +1605,40 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	      (mapcar #'car *edrecent*)))
 
 ;;; ============================================================
+;;; 53. MAKEFILE and M
+;;; ============================================================
+(format t "~%--- MAKEFILE and M ---~%")
+
+(defpackage "LISPEDIT-TEST-5" (:use "COMMON-LISP"))
+(let ((*package* (find-package "LISPEDIT-TEST-5"))
+      (fname "/tmp/lispedit-test-output.lisp")
+      (names nil))
+  (flet ((in-pkg (text) (read-from-string text))
+	 (commands (text)
+	   (edit-from-string '(A (B) C) text "LISPEDIT-TEST-5")))
+    (setq names (list (in-pkg "bx") (in-pkg "add2") (in-pkg "rest") (in-pkg "all")))
+    (test-equal "Commands before MAKEFILE" '(A (B X Y) C)
+		(commands "(m bx (n lispedit::x)) (m (add2) (p1 p2) (n p1 p2))
+                           (m rest bx) (m (bx) nil (1 bx2)) (m (all) args (n . args))
+                           2 bx (n lispedit::y) ok "))
+    (makefile fname)
+    (dolist (name names)
+      (remprop name 'deedita)
+      (remprop name 'deeditl))
+    (test-equal "They are gone" 'END-OF-FILE (commands "bx (add2 1 2) ok2 "))
+    (load fname)
+    (delete-file fname)
+    (test-equal "MAKEFILE saves commands" '(A (B X 1 2) C)
+		(commands "2 bx (add2 1 2) ok "))
+    (test-equal "Also without or with any number of parameters" '(T (B) C 1 2 3)
+		(commands "(m (bx) nil (1 t)) (bx) (all 1 2 3) ok "))
+    (test-equal "Also if named like a Common Lisp function" '(A (B) C X)
+		(commands "rest ok "))
+    (dolist (name names)
+      (remprop name 'deedita)
+      (remprop name 'deeditl))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

@@ -135,6 +135,15 @@
 			   (T SYM))
 		     (CDR SOURCE))))))
 
+;; Return the forms that define SYM as M did, for an atom and for a list.
+(DEFUN COMMAND-FORMS (SYM)
+  (LET ((A (GET SYM 'DEEDITA))		; (QUOTE commands)
+	(L (GET SYM 'DEEDITL)))		; (parameters . commands)
+    (APPEND (AND A
+		 (LIST `(EDDEFINE '(,SYM ,@(CADR A)))))
+	    (AND L
+		 (LIST `(EDDEFINE '((,SYM) ,@L)))))))
+
 ;; All of the text is produced before the file is opened, so that an error
 ;; can't damage an existing file.
 (DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
@@ -142,8 +151,14 @@
 	 ;; The package setup is only for this package.  It would break others.
 	 (SPECIAL-FORMS (AND (EQ PKG (FIND-PACKAGE "LISPEDIT"))
 			     *PACKAGE-SPECIAL*))
-	 VARS MACROS FNS SETF-FNS TEXT NOT-SAVED)
+	 VARS MACROS FNS SETF-FNS COMMANDS TEXT NOT-SAVED)
     (DO-ALL-SYMBOLS (SYM)
+      ;; Edit commands may also have the name of something in COMMON-LISP
+      (WHEN (AND (OR (GET SYM 'DEEDITA)
+		     (GET SYM 'DEEDITL))
+		 (MEMBER (SYMBOL-PACKAGE SYM)
+			 (LIST PKG (FIND-PACKAGE "COMMON-LISP"))))
+	(PUSHNEW SYM COMMANDS))
       (WHEN (EQ PKG (SYMBOL-PACKAGE SYM))
 	(AND (BOUNDP SYM)
 	     (NOT (EQ SYM '*PACKAGE-SPECIAL*))
@@ -173,6 +188,9 @@
 	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL))
       (DOLIST (SYM SETF-FNS)
 	(ADD (LIST 'SETF SYM) (SOURCE-FORM SYM 'SETF) NIL))
+      (DOLIST (SYM COMMANDS)
+	(DOLIST (FORM (COMMAND-FORMS SYM))
+	  (ADD (LIST 'M SYM) FORM NIL)))
       (AND SPECIAL-FORMS
 	   (ADD '*PACKAGE-SPECIAL*
 		`(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*)

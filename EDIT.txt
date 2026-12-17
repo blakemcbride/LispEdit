@@ -357,10 +357,10 @@ Utility functions:
 	                 Takes the same keyword arguments as the standard
 	                 LOAD.  Only for source files.
 
-	(MAKEFILE fname) Write all user-defined functions, macros, and
+	(MAKEFILE fname) Write all user-defined functions, macros,
 	(MAKEFILE fname pkg)
-	                 variables to a file suitable for reloading with
-	                 LOAD.  If pkg is not specified, the current
+	                 variables, and edit commands defined with M to a
+	                 file suitable for reloading with LOAD.  If pkg is not specified, the current
 	                 package is used.  A warning lists anything that
 	                 could not be saved: functions and macros not
 	                 defined with the DEFUN and DEFMACRO of this
