@@ -761,6 +761,47 @@ their value can't be written to a file:~{ ~S~}"
 		(LDIFF L KEY))
 	  CHAIN)))
 
+;; L is (location1 TO com . location2).  Location2 is as of before the move.
+(DEFUN EDMOVE (L CHAIN)
+  (LET* ((KEY (EDKEYWORD '(TO) L))
+	 (FROM-SPEC (LDIFF L KEY))
+	 (COM (CADR KEY))
+	 (FROM (EDLOCATE FROM-SPEC CHAIN))
+	 (DEST (EDLOCATE (CDDR KEY) CHAIN))
+	 (CELL (EDCHAINCELL FROM))
+	 (NAME (EDCOMNAME COM))
+	 NEW)
+    (OR (CDR KEY)
+	(EDFAIL "ILLEGAL COMMAND"))
+    (OR CELL
+	(EDFAIL "ON TOP LEVEL"))
+    ;; Is DEST inside of what is moved, or the same place and then not just
+    ;; next to it?
+    (DO ((CTLS (CAR DEST) (CDR CTLS))
+	 (CELLS (CDR DEST) (CDR CELLS)))
+	((NULL CTLS))
+      (AND (EQ CELL (CAR CELLS))
+	   (COND ((EQ CTLS (CAR DEST))
+		  (NOT (MEMBER NAME '(BEFORE AFTER A B))))
+		 ;; not if it is a tail
+		 (T (NOT (EQ (CAR CTLS) (CAR CELLS)))))
+	   (EDFAIL "DESTINATION IS INSIDE EXPRESSION BEING MOVED")))
+    (SETQ NEW (CASE NAME
+		(BEFORE (EDGO (LIST (LIST 'B (EDEXPR FROM))) DEST 'BUILTIN))
+		(AFTER (EDGO (LIST (LIST 'A (EDEXPR FROM))) DEST 'BUILTIN))
+		(OTHERWISE (EDGO (LIST (LIST COM (EDEXPR FROM))) DEST))))
+    ;; A leaves the expression before it current
+    (AND (NULL FROM-SPEC)
+	 (MEMBER NAME '(AFTER A))
+	 (SETQ NEW (EDGO '(NX UP) NEW 'BUILTIN)))
+    ;; It is already gone if the list that contained it was replaced
+    (AND (EQL (LENGTH (CAR FROM))
+	      (LENGTH (CAR (EDVALID FROM))))
+	 (EDGO '(DELETE) FROM 'BUILTIN))
+    ;; Stay here, or go along if it is the current expression that was moved
+    (EDVALID (COND (FROM-SPEC CHAIN)
+		   (T NEW)))))
+
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
 ;;     NIL      commands that are part of another command
@@ -910,6 +951,8 @@ their value can't be written to a file:~{ ~S~}"
 				 (CONS '= (CDR TEMP))
 				 CHAIN))
 		 (GO SETCHAIN))
+		(MOVE (SETQ NEW (EDMOVE L CHAIN))
+		      (GO SETCHAIN))
 		(DELETE (SETQ NEW (EDAT L '(=) CHAIN))
 			(GO SETCHAIN))
 		(ESET (COND (L (COND

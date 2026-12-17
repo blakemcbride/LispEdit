@@ -991,6 +991,44 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(A (B E) C) '((INSERT X BEFORE E) (LC E) (= Y) OK) '(A (B X Y) C))
 
 ;;; ============================================================
+;;; 37. MOVE
+;;; ============================================================
+(format t "~%--- MOVE ---~%")
+
+(test-edits "MOVE TO AFTER" '(A B C D) '((MOVE 2 TO AFTER 4) OK) '(A C D B))
+(test-edits "MOVE TO BEFORE" '(A B C D) '((MOVE 4 TO BEFORE 2) OK) '(A D B C))
+(test-edits "MOVE TO BEFORE the first" '(A B C) '((MOVE 3 TO BEFORE 1) OK) '(C A B))
+(test-edits "MOVE the first" '(A B C) '((MOVE 1 TO AFTER 3) OK) '(B C A))
+(test-edits "MOVE TO ="
+	    '(PROG ((L L)) (EDLOC (CDDR C)) (RETURN (CAR L))) '((MOVE 2 TO = CAR) OK)
+	    '(PROG (EDLOC (CDDR C)) (RETURN ((L L)))))
+(test-edits "MOVE TO N" '((SELECTQ O) (RETURN X) LP) '((MOVE 2 TO N 1) OK)
+	    '((SELECTQ O (RETURN X)) LP))
+(test-edits "MOVE out of a list" '(A (B C D) E) '((MOVE C TO AFTER E) OK) '(A (B D) E C))
+(test-edits "MOVE out of a list to before it"
+	    '(A (B (C) D) E) '((MOVE 2 2 TO BEFORE 2) OK) '(A (C) (B D) E))
+(test-edits "MOVE the only element" '(A ((C)) E) '((MOVE 2 1 TO AFTER 3) OK) '(A NIL E (C)))
+(test-edits "MOVE a part over the whole" '(A (B (C) D) E) '((MOVE 2 2 TO = 2) OK) '(A (C) E))
+(test-edits "MOVE a repeated atom" '(A B A C) '((MOVE 3 TO AFTER 4) OK) '(A B C A))
+(test-edits "MOVE to before itself" '(A B C) '((MOVE 2 TO BEFORE 2) OK) '(A B C))
+(test-edits "MOVE to after itself" '(A (B) C) '((MOVE 2 TO AFTER 2) OK) '(A (B) C))
+(test-edits "MOVE does not change cexpr"
+	    '(A (B C) D) '(2 (MOVE ! 1 TO AFTER 2) (N X) OK) '((B C A X) D))
+(test-edits "MOVE TO N HERE" '(A (B) (C)) '(2 (MOVE (C) TO N HERE) (N X) OK) '(A (B (C) X)))
+(test-edits "MOVE cexpr goes along"
+	    '(A (B) (C D)) '(2 (MOVE TO AFTER D) 1 (N X) OK) '(A (C D (B X))))
+(test-edits "MOVE cexpr goes along with BEFORE"
+	    '(A (B) (C D)) '(2 (MOVE TO BEFORE D) 1 (N X) OK) '(A (C (B X) D)))
+(test-batch-error "MOVE into itself" '(A (B C) D) '(MOVE 2 TO AFTER C))
+(test-batch-error "MOVE to the end of itself" '(A (B C) D) '(MOVE 2 TO N 2))
+(test-batch-error "MOVE over itself" '(A (B C) D) '(MOVE 2 TO = 2))
+(test-batch-error "MOVE the top level" '(A (B C) D) '(MOVE TO AFTER 2))
+(test-batch-error "MOVE without TO" '(A B C) '(MOVE 2 AFTER 3))
+(test-batch-error "MOVE without a command" '(A B C) '(MOVE 2 TO))
+(test-edits "UNDO of MOVE" '(A (B (C) D) E) '((MOVE 2 2 TO BEFORE 2) UNDO OK)
+	    '(A (B (C) D) E))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
