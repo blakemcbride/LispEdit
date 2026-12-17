@@ -1061,6 +1061,23 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(A B C D) '((M (PUT2) (V) (1 V) (2 V)) (PUT2 X) UNDO OK) '(A B C D))
 
 ;;; ============================================================
+;;; 39. Output
+;;; ============================================================
+(format t "~%--- Output ---~%")
+
+(cl:defun output-of (function)
+  "What FUNCTION prints on *QUERY-IO*"
+  (let* ((out (make-string-output-stream))
+	 (*query-io* (make-two-way-stream (make-string-input-stream "") out)))
+    (funcall function)
+    (get-output-stream-string out)))
+
+(test-equal "P of a tail shows strings and symbols as they are read"
+	    (format nil "--- \"b c\" |x y| (D \"e\") )~%")
+	    (output-of #'(lambda ()
+			   (edits '(A "b c" |x y| (D "e")) 2 'UP 'P))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

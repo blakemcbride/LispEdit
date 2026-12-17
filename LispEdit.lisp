@@ -467,7 +467,7 @@ their value can't be written to a file:~{ ~S~}"
 			 (PRINC " " *QUERY-IO*))))
 	     (COND (PP (PRIN1 (CAR X) *QUERY-IO*)
 		       (PRINC "    " *QUERY-IO*))
-		   (T (PRINC (CAR X) *QUERY-IO*)
+		   (T (PRIN1 (CAR X) *QUERY-IO*)
 		      (PRINC " " *QUERY-IO*))))
 	   (PRINC ")" *QUERY-IO*)
 	   (TERPRI *QUERY-IO*))
