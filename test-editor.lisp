@@ -571,6 +571,16 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "-n reaches the first element"
 	    '((A) B C) '(-3 (1 X) OK) '((X) B C))
 
+(test-batch-error "(BO n) of an atom" '(A B C) '(BO 2))
+(test-batch-error "(LO n) of an atom" '(A B C) '(LO 2))
+(test-batch-error "(RO n) of an atom" '(A B C) '(RO 2))
+(test-batch-error "(RI n m) of an atom" '(A B C) '(RI 2 1))
+(test-batch-error "(RI n 0)" '(A (B C) D) '(RI 2 0))
+(test-batch-error "(RI n m) past the end" '(A (B C) D) '(RI 2 5))
+(test-batch-error "(BI n 0)" '(A B C D) '(BI 2 0))
+(test-batch-error "(BI n m) past the end" '(A B C D) '(BI 2 9))
+(test-batch-error "(BI n x) not a number" '(A B C D) '(BI 2 X))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

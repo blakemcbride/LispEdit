@@ -386,6 +386,10 @@
 		 (GO ILLG)))
      (OR (SETQ TEMP (INTH CL (CAR L)))
 	 (GO EMPTY))
+     ;; These operate on the parentheses of the n'th element
+     (AND (MEMBER (EDCOMNAME X) '(LO RO RI BO))
+	  (NLISTP (CAR TEMP))
+	  (GO ILLG))
      (CASE (EDCOMNAME X)
        (LO (EDSMASH TEMP (CAAR TEMP)
 		    (CDAR TEMP)))
@@ -409,12 +413,13 @@
 		    (CAAR TEMP)
 		    (NCONC (CDAR TEMP)
 			   (CDR TEMP))))
-       (BI (SETQ B
-		 (CDR (SETQ A
-			    (COND ((NULL
-				    (INTEGERP (CADR L)))
-				   TEMP)
-				  (T (INTH CL (CADR L)))))))
+       (BI (COND ((NULL (CDR L))
+		  (SETQ A TEMP))
+		 ((NOT (INTEGERP (CADR L)))
+		  (GO ILLG))
+		 ((NULL (SETQ A (INTH CL (CADR L))))
+		  (GO EMPTY)))
+	   (SETQ B (CDR A))
 	   (RPLACD A NIL)
 	   (EDSMASH TEMP (CONS (CAR TEMP)
 			       (CDR TEMP)) B))
