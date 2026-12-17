@@ -38,6 +38,43 @@ Languages that use this latter model include Smalltalk and InterLisp.
 
 ---
 
+Why work this way?
+
+- The program keeps running while it is changed.  Its data is still there
+  after an edit, so there is no need to start over and get back to the
+  point where a problem occurred.
+
+- A change takes effect at once, for a single function, without saving and
+  loading a file.
+
+- The editor works on the structure of the program.  Parentheses always
+  balance, and commands are about expressions rather than characters and
+  lines.
+
+- The environment knows the program.  It can find everything that uses a
+  function, edit all of it with one command, and tell what has changed.
+
+What are the costs?
+
+- An image can drift away from the source.  It may work only because of
+  something that was typed in long ago and is written down nowhere.
+
+- An image is a large binary file.  It can't be compared or merged, so
+  version control is of little use with it.
+
+- An image can normally be used only with the version of the Lisp that
+  made it, and on the same kind of machine.
+
+- The layout of the text is lost where a program is written from its
+  structure.
+
+So the text files should be the permanent form of a program: what goes
+into version control, and what is given to others.  The image is a
+convenience that can be thrown away.  It is a good habit to load the text
+into a fresh Lisp from time to time, to make sure that it is complete.
+
+---
+
 In order to do image based development in Common Lisp, certain tools
 are needed:
 
@@ -48,8 +85,12 @@ b.  A way of writing a text form of the application when desired (item
 
 c.  The interpreter / compiler should be able to save / load an image
 
-I have completed item "a".  Item "b" is rudimentary.  Item "c"
-is already included in many Lisp interpreters / compilers.  Those
-without it can save/load a text form that will be provided by item
-"b", although this is somewhat clunky.
+LispEdit provides item "a" and item "b".  For "b" there are two ways.
+SAVEFILES updates the files that a program was loaded from, and changes
+only the definitions that were edited.  MAKEFILE writes a whole package to
+a new file, which is useful for a program that was created in the image.
 
+Item "c" is already included in many Lisps.  SAVE-IMAGE calls it in SBCL,
+CLISP and CCL.  What was recorded about definitions and files is part of
+the image, so work can go on where it was left.  Lisps without images can
+save and load the text form instead, although this is somewhat clunky.

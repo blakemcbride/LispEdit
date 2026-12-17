@@ -10,7 +10,7 @@ The project supports SBCL, CLISP, and CCL.
 
 ## Source Files
 
-- `LispEdit.lisp` — The entire codebase (single file, ~460 lines)
+- `LispEdit.lisp` — The entire codebase (single file)
 - `EDIT.txt` — Editor command reference manual
 - `ImageBasedDevelopment.txt` — Description of image-based vs disk-based development
 - `LICENSE.txt` — BSD 2-clause license
