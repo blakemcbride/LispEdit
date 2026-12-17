@@ -30,6 +30,9 @@ Several edit functions are implemented:
                               edcom = list of edit commands
                               (or NIL).  If edcom is non-NIL the commands
 	                      will be executed and the editor will exit.
+	                      If one of them causes an error, a message is
+	                      printed, the rest are ignored, and no changes
+	                      are saved (as with STOP).
 
 In what follows cexpr is the current expression.
  

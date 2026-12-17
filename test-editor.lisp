@@ -510,6 +510,42 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 		    (find-symbol "DEFUN" pkg))))
 
 ;;; ============================================================
+;;; 23. Errors in a list of commands
+;;; ============================================================
+(format t "~%--- Errors in a list of commands ---~%")
+
+(cl:defun test-batch-error (name input &rest commands)
+  "COMMANDS must exit as by STOP without reading any input."
+  (test-equal name
+	      (list input 'STOP)
+	      (let ((*query-io* (make-two-way-stream (make-string-input-stream "")
+						     (make-broadcast-stream))))
+		(handler-case (multiple-value-list (apply #'edits input commands))
+		  (end-of-file () 'END-OF-FILE)))))
+
+(test-batch-error "Illegal command" '(A B C) '(1 X) '(FOO) '(2 Y))
+(test-batch-error "F not found" '(A B C) '(1 X) 'F 'Q)
+(test-batch-error "0 at top level" '(A B C) '(1 X) 0)
+(test-batch-error "NX at the end" '(A B C) '(1 X) 3 'NX)
+(test-batch-error "F without its argument" '(A B C) '(1 X) 'F)
+(test-batch-error "S without its argument" '(A B C) '(1 X) 'S)
+(test-batch-error "E without its argument" '(A B C) '(1 X) 'E)
+(test-equal "OK is implied after the last command"
+	    '((X B C) OK)
+	    (multiple-value-list (edits '(A B C) '(1 X))))
+
+(defun batch-fn (x) (+ x 1))
+(let ((*query-io* (make-two-way-stream (make-string-input-stream "")
+				       (make-broadcast-stream))))
+  (editf batch-fn '(r 1 2) '(foo)))
+(test-equal "A failed EDITF does not change the function"
+	    '((LAMBDA (X) (+ X 1)) 6)
+	    (list (get 'batch-fn 'fncell) (batch-fn 5)))
+(test-equal "Errors at the terminal do not leave the editor"
+	    '(X B C)
+	    (edit-from-string '(A B C) "(FOO) (1 X) OK " "LISPEDIT"))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

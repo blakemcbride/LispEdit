@@ -113,10 +113,14 @@
 	      (SETQ ,CMD (CDR ,CMD))
 	      (RETURN RET)))))
 
+;; Report an error.  If the editor was given a list of commands, the
+;; rest are ignored and it exits as though by STOP.
 (DEFMACRO EDMSG (MSG)
   `(PROGN
      (PRINC ,MSG *QUERY-IO*)
      (TERPRI *QUERY-IO*)
+     (AND BATCH
+	  (RETURN (VALUES S-ORIG 'STOP)))
      (SETQ EDCOM NIL)
      (GO NEXT)))
 
@@ -276,16 +280,20 @@
       X))
 
 (DEFUN EDITS (S-ORIG &REST EDCOM)
-  (PROG (CL CTLS CELLS TEMP X A B L (S (COPY-TREE S-ORIG)))
+  (PROG (CL CTLS CELLS TEMP X A B L (S (COPY-TREE S-ORIG))
+	     (BATCH (CONSP EDCOM)))
      (AND (NLISTP S)
 	  (PRINT "NOT EDITABLE")
 	  (RETURN (VALUES NIL 'CANT-EDIT)))
-     (AND EDCOM (SETQ EDCOM (APPEND EDCOM '(OK))))
      START
      (SETQ CL S)
      (SETQ CTLS (LIST CL))
      (SETQ CELLS (LIST NIL))
      NEXT
+     ;; All of the supplied commands were executed
+     (AND BATCH
+	  (NULL EDCOM)
+	  (RETURN (VALUES S 'OK)))
      (SETQ L (COM-READ EDCOM))
      (COND ((ATOM L)
 	    (GO ATOML)))
@@ -462,6 +470,11 @@
 		     (SETQ CL (CAR X))
 		     (SETQ CELLS (CONS X CELLS))
 		     (SETQ CTLS (CONS CL CTLS)))))
+	   ;; These need an argument, which must not be read from the user
+	   ((AND BATCH
+		 (NULL EDCOM)
+		 (MEMBER (EDCOMNAME X) '(E F S)))
+	    (EDMSG "MISSING ARGUMENT"))
 	   (T (CASE (EDCOMNAME X)
 		(P (EDITPR CL NIL 2 (EDTAILP)))
 		(PP (EDITPR CL T 2 (EDTAILP)))
@@ -482,7 +495,8 @@
 				    (SETQ CTLS (CONS CL CTLS))
 				    (SETQ CELLS (CONS CL CELLS)))))))
 		(E (SETQ X (EVAL (COM-READ EDCOM)))
-		   (COND ((NULL EDCOM)
+		   (COND ((AND (NULL EDCOM)
+			       (NOT BATCH))
 			  (PRIN1 X *QUERY-IO*)
 			  (TERPRI *QUERY-IO*))))
 		(F (SETQ TEMP
