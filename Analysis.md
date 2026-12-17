@@ -1,5 +1,11 @@
 # LispEdit Code Analysis
 
+> **This is a historical document** from March 2026.  It describes the code
+> before commit df05e26, and the line numbers are from then.  All items have
+> been dealt with since, with one correction: **item 5 is wrong**.  `UP` is
+> supposed to do nothing if the current expression is already a tail
+> (Interlisp Reference Manual, page 9.10).
+
 ## Bugs / Likely Errors
 
 ### 1. `MAKEFILE` uses `:OVERWRITE` instead of `:SUPERSEDE` (line 93)
