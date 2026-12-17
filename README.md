@@ -16,12 +16,6 @@ source on the symbol's property list, in addition to doing what DEFUN
 functions and macros.  I have also created a LOAD that will use the
 defined DEFUN & DEFMACRO facilities.
 
-The editor provides four function.  One edits functions and macros,
-one for variables, one for property lists, and one for s-exp's.
-So, for example, a function named MyFun may be edited as follows:
-
-    (EDITF MyFun)
-
 To load the editor and make it available in the current package:
 
     (load "LispEdit.lisp")
@@ -30,6 +24,12 @@ To load the editor and make it available in the current package:
 
 The shadowing-import is required, and must come first, because those
 three names replace the standard Common Lisp ones.
+
+The editor provides four function.  One edits functions and macros,
+one for variables, one for property lists, and one for s-exp's.
+So, for example, a function named MyFun may be edited as follows:
+
+    (EDITF MyFun)
 
 You should not quote the function name.  A complete reference manual
 for the editor is contained in the file named EDIT.txt
