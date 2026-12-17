@@ -707,6 +707,22 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (list (block-fn t) (block-fn nil) (documentation 'block-fn 'function)
 		  (compiled-function-p #'block-fn)))
 
+(defun save-fn (x) (list x))
+(editf save-fn '(n 1) 'save)
+(test-equal "SAVE does not change the function" '(5) (save-fn 5))
+(editf save-fn '(r 1 2) 'save)
+(editf save-fn '(r 2 3))
+(test-equal "Saved edits are continued"
+	    '(LAMBDA (X) (LIST X) 3) (get 'save-fn 'fncell))
+(test-equal "OK removes the saved edit" nil (get 'save-fn 'edit-save))
+(editf save-fn '(n old) 'save)
+(defun save-fn (x) (list x 'new))
+(let ((*query-io* (make-two-way-stream (make-string-input-stream "")
+				       (make-broadcast-stream))))
+  (editf save-fn '(r new newer)))
+(test-equal "A saved edit of an older definition is not used"
+	    '(5 NEWER) (save-fn 5))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

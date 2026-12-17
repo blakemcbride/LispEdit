@@ -40,7 +40,9 @@ The following commands are implemented.
 
         OK               Saves the changes and leaves the editor
 	STOP             Exits the editor without saving
-	SAVE             Saves edit for future edit session (only EDITF)
+	SAVE             Saves edit for future edit session (only EDITF).
+	                 The saved edit is ignored, with a message, if
+	                 the function has been redefined since.
  
 Display:
 

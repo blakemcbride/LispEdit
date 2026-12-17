@@ -150,10 +150,18 @@
   '(AND (CONSP CL)
 	(EQ CL (CAR CELLS))))
 
+;; The EDIT-SAVE property is (definition . edited definition).  The saved
+;; edit is only used if the function still has the same definition.
 (DEFMACRO EDITF (FN &REST L)
   `(PROG ((ESF (GET ',FN 'EDIT-SAVE))
 	  (VF (GET ',FN 'FNCELL))
 	  RESULT EXIT-TYPE)
+      (COND ((NULL ESF))
+	    ((EQUAL (CAR ESF) VF)
+	     (SETQ ESF (CDR ESF)))
+	    (T (PRINC "FUNCTION WAS REDEFINED - SAVED EDIT IGNORED" *QUERY-IO*)
+	       (TERPRI *QUERY-IO*)
+	       (SETQ ESF NIL)))
       (COND ((AND (NULL ESF) (NULL VF))
 	     (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
 	     (TERPRI *QUERY-IO*)
@@ -169,7 +177,7 @@
 	       (COMPILE ',FN))
 	      (MACRO
 	       (EVAL (CONS 'DEFMACRO (CONS ',FN (CDR RESULT)))))))
-	(SAVE (SETF (GET ',FN 'EDIT-SAVE) RESULT)))
+	(SAVE (SETF (GET ',FN 'EDIT-SAVE) (CONS VF RESULT))))
       (RETURN ',FN)))
 
 (DEFMACRO EDITP (A &REST L)
