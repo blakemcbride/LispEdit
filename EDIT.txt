@@ -95,6 +95,8 @@ Expression editing:
                                we do
                                (MBD (COND ((NULL L) * NIL)
                                           (T * (GO LOP))))
+	                 Without any *, (MBD SETQ Y) is the same as
+	                 (MBD (SETQ Y *)).
         (XTR e1 ...)     Ex.:  We have (COND ((NULL L) NIL)
                                              (T (PRINT L))
                                and we want (PRINT L)

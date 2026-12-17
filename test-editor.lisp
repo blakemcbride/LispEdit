@@ -873,6 +873,10 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "UNDO of DELETE" '(A (B) C) '(2 1 DELETE UNDO (= X) OK) '(A (X) C))
 (test-edits "UNDO of DELETE at the end" '(A B C) '(3 DELETE UNDO (= X) OK) '(A B X))
 
+(test-edits "MBD without *" '(A (P Y)) '(2 (MBD SETQ X) OK) '(A (SETQ X (P Y))))
+(test-edits "MBD without * leaves the larger expression current"
+	    '(A (P Y)) '(2 (MBD RETURN) (1 Z) OK) '(A (Z (P Y))))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

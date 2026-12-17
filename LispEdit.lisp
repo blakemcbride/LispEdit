@@ -271,6 +271,13 @@ their value can't be written to a file:~{ ~S~}"
     (AND (EQL X (CAR L))
 	 (RETURN L))))
 
+;; True if the atom X occurs anywhere in L
+(DEFUN EDOCCURS (X L)
+  (COND ((NLISTP L)
+	 (EQL X L))
+	(T (OR (EDOCCURS X (CAR L))
+	       (EDOCCURS X (CDR L))))))
+
 ;; Return the cell of PARENT that holds the element X.  CELL is the
 ;; recorded one.  It is only wrong if PARENT was changed after the edit
 ;; chain was saved by MARK, in which case we have to search for X.
@@ -621,7 +628,9 @@ their value can't be written to a file:~{ ~S~}"
 		(= (SUBCOMS (LIST 'UP (COND (L (CONS 1 L))
 					    (T 'LISPF4-DEL)))
 			    'BUILTIN))
-		(MBD (SUBCOMS (LIST (CONS '= (SUBST (COND ((EDTAILP) (CAR CL))
+		(MBD (COND ((NOT (EDOCCURS '* L))
+			    (SETQ L (LIST (APPEND L '(*))))))
+		     (SUBCOMS (LIST (CONS '= (SUBST (COND ((EDTAILP) (CAR CL))
 							  (T CL))
 						    '* L))
 				    1)
