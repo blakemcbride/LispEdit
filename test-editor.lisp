@@ -1143,6 +1143,33 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 		x)))
 
 ;;; ============================================================
+;;; 42. LOAD
+;;; ============================================================
+(format t "~%--- LOAD ---~%")
+
+(defvar *load-results* nil)
+(let ((fname "/tmp/lispedit-test-output.lisp"))
+  (with-open-file (s fname :direction :output :if-exists :supersede)
+    (format s "(in-package \"COMMON-LISP-USER\")~%:eof~%~
+               (push *package* lispedit::*load-results*)~%"))
+  (test-equal "LOAD returns true" t (load fname))
+  (test-equal "LOAD goes on after :EOF, and obeys IN-PACKAGE"
+	      (list (find-package "COMMON-LISP-USER")) *load-results*)
+  (test-equal "IN-PACKAGE has no effect after LOAD"
+	      (find-package "LISPEDIT") *package*)
+  (test-equal "LOAD with keyword arguments" '(t t)
+	      (let* ((result nil)
+		     (text (with-output-to-string (*standard-output*)
+			     (setq result (load fname :verbose t :print t)))))
+		(list result (and (search ":EOF" text) t))))
+  (delete-file fname)
+  (test-equal "LOAD of a missing file with :IF-DOES-NOT-EXIST NIL"
+	      nil (load fname :if-does-not-exist nil))
+  (test-equal "LOAD of a missing file" 'ERROR
+	      (handler-case (load fname)
+		(file-error () 'ERROR))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

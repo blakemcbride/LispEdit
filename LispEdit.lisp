@@ -56,14 +56,28 @@
 	   '(LAMBDA ,@(CDR ARGS)))
      ',(CAR ARGS)))
 
-(DEFUN LOAD (FNAME)
-  (WITH-OPEN-FILE (S FNAME :DIRECTION :INPUT :IF-DOES-NOT-EXIST :ERROR)
-    (PROG (EXP)
+;; Like COMMON-LISP:LOAD, but only for source files.
+(DEFUN LOAD (FNAME &KEY VERBOSE PRINT (IF-DOES-NOT-EXIST :ERROR)
+		   (EXTERNAL-FORMAT :DEFAULT))
+  (WITH-OPEN-FILE (S FNAME :DIRECTION :INPUT
+		     :IF-DOES-NOT-EXIST (AND IF-DOES-NOT-EXIST :ERROR)
+		     :EXTERNAL-FORMAT EXTERNAL-FORMAT)
+    (PROG (EXP VALUE
+	   ;; IN-PACKAGE in the file must not have any effect afterwards
+	   (*PACKAGE* *PACKAGE*)
+	   (*READTABLE* *READTABLE*))
+     (OR S
+	 (RETURN NIL))
+     (AND VERBOSE
+	  (FORMAT T "~&;; Loading ~A~%" FNAME))
      LOOP
-     (SETQ EXP (READ S NIL :EOF))
-     (AND (EQ EXP :EOF)
-	  (RETURN NIL))
-     (EVAL EXP)
+     ;; S itself can't occur in the file
+     (SETQ EXP (READ S NIL S))
+     (AND (EQ EXP S)
+	  (RETURN T))
+     (SETQ VALUE (EVAL EXP))
+     (AND PRINT
+	  (FORMAT T "~&~S~%" VALUE))
      (GO LOOP))))
 
 (DEFUN IS-FUNCTION (SYMBOL)

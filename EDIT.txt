@@ -239,6 +239,8 @@ Utility functions:
 
 	(LOAD fname)     Load a file using the custom DEFUN and DEFMACRO
 	                 so that loaded functions and macros can be edited.
+	                 Takes the same keyword arguments as the standard
+	                 LOAD.  Only for source files.
 
 	(MAKEFILE fname) Write all user-defined functions, macros, and
 	(MAKEFILE fname pkg)
