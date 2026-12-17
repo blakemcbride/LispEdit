@@ -120,10 +120,19 @@
      (SETQ EDCOM NIL)
      (GO NEXT)))
 
+;; The edit chain is held in two parallel lists, innermost link first.
+;; CTLS holds the expressions; CL is always its CAR.  CELLS holds, for
+;; each link, the cons cell of the next higher expression where the link
+;; was found, so that repeated and NIL elements are never ambiguous:
+;;     element:    the cell whose CAR is the expression
+;;     tail:       the expression itself
+;;     top level:  NIL
+;; Neither list is ever modified destructively since MARK saves them.
+
 ;; True if the current expression is a tail of the next higher expression.
 (DEFMACRO EDTAILP ()
   '(AND (CONSP CL)
-	(TAILP CL (CADR CTLS))))
+	(EQ CL (CAR CELLS))))
 
 (DEFMACRO EDITF (FN &REST L)
   `(PROG ((ESF (GET ',FN 'EDIT-SAVE))
@@ -160,40 +169,62 @@
 	   (SETQ ,A VAL))
       (RETURN ',A)))
 
-(DEFUN EDFIND1ST2 (A S TRC)
+;; Return the cell of PARENT that holds the element X.  CELL is the
+;; recorded one.  It is only wrong if PARENT was changed after the edit
+;; chain was saved by MARK, in which case we have to search for X.
+(DEFUN EDCELL (X CELL PARENT)
+  (COND ((AND (CONSP CELL)
+	      (EQL X (CAR CELL))
+	      (TAILP CELL PARENT))
+	 CELL)
+	(T (MEMBER X PARENT))))
+
+;; The find functions return (ctls . cells) for the expression found, or NIL.
+(DEFUN EDFIND1ST2 (A S TRC CELLS)
   (PROG (RES)
    LOOP (COND ((NLISTP S)
 	       (RETURN))
 	      ((EQUAL A (CAR S))
-	       (RETURN (CONS (CAR S) TRC)))
+	       (RETURN (CONS (CONS (CAR S) TRC)
+			     (CONS S CELLS))))
 	      ((SETQ RES
 		     (EDFIND1ST2 A
 				 (CAR S)
-				 (CONS (CAR S) TRC)))
+				 (CONS (CAR S) TRC)
+				 (CONS S CELLS)))
 	       (RETURN RES))
 	      (T (SETQ S (CDR S))
 		 (GO LOOP)))))
 
-(DEFUN EDFIND1ST (A S TRC)
-  (PROG (TEMP)
+(DEFUN EDFIND1ST (A S TRC CELLS)
+  (PROG (TEMP CELL)
      (COND ((SETQ TEMP (MEMBER A (CDR S)))
-	    (RETURN (CONS TEMP TRC)))
+	    (RETURN (CONS (CONS TEMP TRC)
+			  (CONS TEMP CELLS))))
 	   ((SETQ TEMP
 		  (EDFIND1ST2 A
 			      (COND ((EQUAL (CAR S) A)
 				     (CDR S))
 				    (T S))
-			      TRC))
+			      TRC
+			      CELLS))
 	    (RETURN TEMP)))
      LOOP
      (SETQ S (CAR TRC))
+     (SETQ CELL (CAR CELLS))
      (SETQ TRC (CDR TRC))
+     (SETQ CELLS (CDR CELLS))
      (COND ((NULL TRC)
 	    (RETURN))
+	   ;; Nothing follows a tail in the next higher expression
+	   ((AND (CONSP S)
+		 (EQ S CELL))
+	    (GO LOOP))
 	   ((SETQ TEMP
 		  (EDFIND1ST2 A
-			      (CDR (MEMBER S (CAR TRC)))
-			      TRC))
+			      (CDR (EDCELL S CELL (CAR TRC)))
+			      TRC
+			      CELLS))
 	    (RETURN TEMP))
 	   (T (GO LOOP)))))
 
@@ -219,37 +250,25 @@
   (RPLACA X A)
   (RPLACD X B))
 
-;; EDSPLICE-OUT removes CL from PARENT in the edit chain.
-;; Handles both cases: CL as a tail of PARENT (after UP/NX)
-;; and CL as an element of PARENT (after numeric descent).
+;; EDSPLICE-OUT removes the cons cell CELL from the list PARENT.
 ;; Returns T on success, NIL on failure.
-(DEFUN EDSPLICE-OUT (CL PARENT)
-  (COND ((TAILP CL PARENT)
-	 ;; CL is a tail -- splice via CDR
-	 (DO ((P PARENT (CDR P)))
-	     ((OR (NULL (CDR P))
-		  (EQ (CDR P) CL))
-	      (COND ((EQ (CDR P) CL)
-		     (RPLACD P (CDR CL))
-		     T)
-		    (T NIL)))))
+(DEFUN EDSPLICE-OUT (CELL PARENT)
+  (COND ((NLISTP CELL)
+	 NIL)
+	((EQ CELL PARENT)
+	 (COND ((CONSP (CDR PARENT))
+		(EDSMASH PARENT (CADR PARENT) (CDDR PARENT))
+		T)
+	       (T NIL)))
 	(T
-	 ;; CL is an element -- splice via CAR
-	 (DO ((P PARENT (CDR P))
-	      (PREV NIL P))
-	     ((OR (NULL P)
-		  (EQ (CAR P) CL))
-	      (COND ((NULL P) NIL)
-		    ((NULL PREV)
-		     (COND ((CDR P)
-			    (EDSMASH PARENT (CADR PARENT) (CDDR PARENT))
-			    T)
-			   (T NIL)))
-		    (T (RPLACD PREV (CDR P))
-		       T)))))))
+	 (DO ((P PARENT (CDR P)))
+	     ((NLISTP P) NIL)
+	   (COND ((EQ (CDR P) CELL)
+		  (RPLACD P (CDR CELL))
+		  (RETURN T)))))))
 
 (DEFUN EDITS (S-ORIG &REST EDCOM)
-  (PROG (CL CTLS TEMP X A B L (S (COPY-TREE S-ORIG)))
+  (PROG (CL CTLS CELLS TEMP X A B L (S (COPY-TREE S-ORIG)))
      (AND (NLISTP S)
 	  (PRINT "NOT EDITABLE")
 	  (RETURN (VALUES NIL 'CANT-EDIT)))
@@ -257,6 +276,7 @@
      START
      (SETQ CL S)
      (SETQ CTLS (LIST CL))
+     (SETQ CELLS (LIST NIL))
      NEXT
      (SETQ L (COM-READ EDCOM))
      (COND ((ATOM L)
@@ -282,12 +302,13 @@
 				 (APPEND (SUBST TEMP (CAR L) (CDR L))
 					 EDCOM)))
 			  (T (GO ILLG))))
-		(MARK (SETF (GET (CAR L) 'EDITCHAIN) CTLS))
+		(MARK (SETF (GET (CAR L) 'EDITCHAIN) (CONS CTLS CELLS)))
 		(/ (COND ((AND (SYMBOLP (CAR L))
 			       (SETQ TEMP
 				     (GET (CAR L) 'EDITCHAIN)))
-			  (SETQ CL (CAR TEMP))
-			  (SETQ CTLS TEMP))
+			  (SETQ CTLS (CAR TEMP))
+			  (SETQ CELLS (CDR TEMP))
+			  (SETQ CL (CAR CTLS)))
 			 (T (GO ILLG))))
 		(= (SETQ EDCOM
 			 (CONS 'UP
@@ -398,11 +419,13 @@
 		   (COND ((NULL (CDR CTLS))
 			  (GO EMPTY))
 			 (T (LET ((PARENT (CADR CTLS)))
-			      (COND ((EQ CL PARENT)
-				     (GO EMPTY))
-				    ((EDSPLICE-OUT CL PARENT)
+			      (COND ((EDSPLICE-OUT
+				      (COND ((EDTAILP) CL)
+					    (T (EDCELL CL (CAR CELLS) PARENT)))
+				      PARENT)
 				     (SETQ CL PARENT)
-				     (SETQ CTLS (CDR CTLS)))
+				     (SETQ CTLS (CDR CTLS))
+				     (SETQ CELLS (CDR CELLS)))
 				    (T (GO EMPTY)))))))
 		  (T (EDSMASH CL (CADR CL)
 			      (CDDR CL)))))
@@ -420,14 +443,16 @@
 		   (OR (CDR CTLS)
 		       (GO TOP))
 		   (SETQ CTLS (CDR CTLS))
+		   (SETQ CELLS (CDR CELLS))
 		   (SETQ CL (CAR CTLS)))
 		  (T (AND (< X 0)
 			  (SETQ X
 				(+ (LENGTH CL) 1 X)))
 		     (SETQ X (INTH CL X))
-		     (OR (LISTP X)
+		     (OR (CONSP X)
 			 (GO EMPTY))
 		     (SETQ CL (CAR X))
+		     (SETQ CELLS (CONS X CELLS))
 		     (SETQ CTLS (CONS CL CTLS)))))
 	   (T (CASE X
 		(P (EDITPR CL NIL 2 (EDTAILP)))
@@ -439,11 +464,15 @@
 			   (GO TOP))
 			  ;; No effect if cexpr is already a tail
 			  ((EDTAILP))
-			  (T (SETQ CTLS (CDR CTLS))
-			     (SETQ CL
-				   (MEMBER CL (CAR CTLS)))
-			     (OR (EQ CL (CAR CTLS))
-				 (SETQ CTLS (CONS CL CTLS))))))
+			  ((NULL (SETQ TEMP
+				       (EDCELL CL (CAR CELLS) (CADR CTLS))))
+			   (EDMSG "LOCATION UNCERTAIN"))
+			  (T (SETQ CL TEMP)
+			     (SETQ CTLS (CDR CTLS))
+			     (SETQ CELLS (CDR CELLS))
+			     (COND ((NOT (EQ CL (CAR CTLS)))
+				    (SETQ CTLS (CONS CL CTLS))
+				    (SETQ CELLS (CONS CL CELLS)))))))
 		(E (SETQ X (EVAL (COM-READ EDCOM)))
 		   (COND ((NULL EDCOM)
 			  (PRIN1 X *QUERY-IO*)
@@ -451,26 +480,27 @@
 		(F (SETQ TEMP
 			 (EDFIND1ST
 			  (COM-READ EDCOM)
-			  CL CTLS))
+			  CL CTLS CELLS))
 		   (COND ((NULL TEMP)
 			  (EDMSG "NOT FOUND"))
-			 (T (SETQ CTLS TEMP)
-			    (SETQ CL (CAR TEMP))))
+			 (T (SETQ CTLS (CAR TEMP))
+			    (SETQ CELLS (CDR TEMP))
+			    (SETQ CL (CAR CTLS))))
 		   (COND ((ATOM CL)
 			  (SETQ EDCOM (CONS 'UP EDCOM)))))
 		(! (GO START))
-		(NX (COND ((EDTAILP)
-			   (COND ((CDR CL)
-				  (SETQ CL (CDR CL))
-				  ;; CTLS may be saved by MARK, so don't modify it
-				  (SETQ CTLS (CONS CL (CDR CTLS))))
-				 (T (EDMSG "NO NEXT EXPRESSION"))))
-			  (T (LET ((NXT (CDR (MEMBER CL (CADR CTLS)))))
-			       (COND ((CONSP NXT)
-				      (SETQ CTLS (CDR CTLS))
-				      (SETQ CL (CAR NXT))
-				      (SETQ CTLS (CONS CL CTLS)))
-				     (T (EDMSG "NO NEXT EXPRESSION")))))))
+		(NX (COND ((NULL (CDR CTLS))
+			   (EDMSG "NO NEXT EXPRESSION")))
+		    (SETQ TEMP
+			  (COND ((EDTAILP) CL)
+				(T (EDCELL CL (CAR CELLS) (CADR CTLS)))))
+		    (COND ((NLISTP (CDR TEMP))
+			   (EDMSG "NO NEXT EXPRESSION")))
+		    (SETQ CL
+			  (COND ((EDTAILP) (CDR TEMP))
+				(T (CADR TEMP))))
+		    (SETQ CTLS (CONS CL (CDR CTLS)))
+		    (SETQ CELLS (CONS (CDR TEMP) (CDR CELLS))))
 		(? (EDITPR CL NIL 100 (EDTAILP)))
 		(?? (EDITPR CL T 100 (EDTAILP)))
 		(S (SETQ A (COM-READ EDCOM))

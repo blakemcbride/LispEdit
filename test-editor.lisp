@@ -434,8 +434,25 @@
 (test-edits "0 from a tail goes to the whole expression"
 	    '(A B C D) '(F C 0 (1 X) OK) '(X B C D))
 
+;; Repeated elements
+(test-edits "(= x) on a repeated atom" '(A B A C) '(3 (= X) OK) '(A B X C))
+(test-edits "(= x) on a repeated atom by negative index"
+	    '(A B A C) '(-2 (= X) OK) '(A B X C))
+(test-edits "(=) on a repeated atom" '(A B A C) '(3 (=) OK) '(A B C))
+(test-edits "NX from a repeated atom" '(A B A C) '(3 NX (= Z) OK) '(A B A Z))
+(test-edits "NX onto a repeated atom" '(A B C B) '(3 NX (= Z) OK) '(A B C Z))
+(test-edits "F continues to a later repeated atom"
+	    '(A X (B) X) '(3 F X (1 Z) OK) '(A X (B) Z))
+(test-edits "F twice finds the second occurrence"
+	    '(A X (B X) C) '(F X F X (= Z) OK) '(A X (B Z) C))
+;; R inserts the same object twice
+(test-edits "Delete second of two EQ sublists"
+	    '(X B X C) '((R X (P)) 3 (1) OK) '((P) B C))
+
 ;; NIL elements
 (test-edits "(= x) on a NIL element" '(A NIL B) '(2 (= X) OK) '(A X B))
+(test-edits "(= x) on the second NIL element"
+	    '(A NIL B NIL) '(4 (= X) OK) '(A NIL B X))
 (test-edits "NX onto a NIL element" '(A B NIL C) '(2 NX (= X) OK) '(A B X C))
 (test-edits "NX off a NIL element" '(A NIL C) '(2 NX (= X) OK) '(A NIL X))
 (test-edits "F NIL" '(A B NIL C) '(F NIL (1 X) OK) '(A B X C))
@@ -449,6 +466,10 @@
 ;; Marks
 (test-edits "NX does not change a saved mark"
 	    '(A B C D) '(2 UP (MARK M) NX (/ M) (1 X) OK) '(A X C D))
+(test-edits "A mark on a repeated atom keeps its position"
+	    '(A B A C) '(3 (MARK M) ! (/ M) (= X) OK) '(A B X C))
+(test-edits "A mark survives an insertion before it"
+	    '(A B A C) '(3 (MARK M) ! (-1 Z) (/ M) (= X) OK) '(Z A B X C))
 (test-edits "A mark survives deletion of the first element"
 	    '(A B C) '(2 (MARK M) ! (1) (/ M) (= X) OK) '(X C))
 
