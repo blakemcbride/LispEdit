@@ -185,16 +185,19 @@ their value can't be written to a file:~{ ~S~}"
 	      (SETQ ,CMD (CDR ,CMD))
 	      (RETURN RET)))))
 
-;; Report an error.  If the editor was given a list of commands, the
-;; rest are ignored and it exits as though by STOP.
-(DEFMACRO EDMSG (MSG)
+;; Report an error: undo what the command did and go on with the next one.
+;; If the editor was given a list of commands, the rest are ignored.
+(DEFMACRO EDMSG (TEXT)
   `(PROGN
-     (PRINC ,MSG *QUERY-IO*)
-     (TERPRI *QUERY-IO*)
-     (AND BATCH
-	  (RETURN (VALUES S-ORIG 'STOP)))
-     (SETQ EDCOM NIL)
-     (GO NEXT)))
+     (SETQ MSG ,TEXT)
+     (GO FAIL)))
+
+;; Finish the current command by executing the list of commands COMS.
+(DEFMACRO SUBCOMS (COMS &OPTIONAL MODE)
+  `(PROGN
+     (MULTIPLE-VALUE-SETQ (STATUS NEW MSG)
+       (EDRUN ,COMS (CONS CTLS CELLS) ,MODE))
+     (GO SUBDONE)))
 
 ;; The edit chain is held in two parallel lists, innermost link first.
 ;; CTLS holds the expressions; CL is always its CAR.  CELLS holds, for
@@ -204,6 +207,8 @@ their value can't be written to a file:~{ ~S~}"
 ;;     tail:       the expression itself
 ;;     top level:  NIL
 ;; Neither list is ever modified destructively since MARK saves them.
+
+;; A pair (ctls . cells) is called a chain below.
 
 ;; True if the current expression is a tail of the next higher expression.
 (DEFMACRO EDTAILP ()
@@ -347,9 +352,52 @@ their value can't be written to a file:~{ ~S~}"
 		   (T (PRIN1 X *QUERY-IO*)
 		      (TERPRI *QUERY-IO*)))))))
 
+;; All changes to the expression being edited are made by the following
+;; functions.  They save the old contents of the cell on *EDLOG* so that
+;; the change can be undone.  Cells always keep their identity, so undoing
+;; a change also makes edit chains from before the change valid again.
+
+;; Changes made by the current command, latest first: ((cell car . cdr) ...)
+(DEFVAR *EDLOG* NIL)
+
+;; Commands that can be undone, latest first: ((name chain . log) ...),
+;; where chain is the edit chain from before the command.
+(DEFVAR *EDUNDO* NIL)
+
 (DEFUN EDSMASH (X A B)
+  (SETQ *EDLOG* (CONS (CONS X (CONS (CAR X) (CDR X)))
+		      *EDLOG*))
   (RPLACA X A)
   (RPLACD X B))
+
+(DEFUN EDRPLACA (X A)
+  (EDSMASH X A (CDR X)))
+
+(DEFUN EDRPLACD (X B)
+  (EDSMASH X (CAR X) B))
+
+(DEFUN EDNCONC (X Y)
+  (COND ((NLISTP X)
+	 Y)
+	(T (EDRPLACD (LAST X) Y)
+	   X)))
+
+;; Undo the changes in LOG back to the point where it was END
+(DEFUN EDRESTORE (LOG END)
+  (DO ((LOG LOG (CDR LOG)))
+      ((EQ LOG END))
+    (RPLACA (CAAR LOG) (CADAR LOG))
+    (RPLACD (CAAR LOG) (CDDAR LOG))))
+
+;; Undo the last command.  Returns the edit chain from before it.
+(DEFUN EDUNDO1 ()
+  (LET ((ENTRY (CAR *EDUNDO*)))
+    (SETQ *EDUNDO* (CDR *EDUNDO*))
+    (EDRESTORE (CDDR ENTRY) NIL)
+    (PRINC (CAR ENTRY) *QUERY-IO*)
+    (PRINC " UNDONE" *QUERY-IO*)
+    (TERPRI *QUERY-IO*)
+    (CADR ENTRY)))
 
 ;; Replace OLD by copies of NEW throughout the list S, destructively.  NIL only
 ;; matches an element, not the end of a list.  Returns true if OLD was found.
@@ -358,14 +406,14 @@ their value can't be written to a file:~{ ~S~}"
        (FOUND NIL))
       ((NLISTP S) FOUND)
     (COND ((EQUAL OLD (CAR S))
-	   (RPLACA S (COPY-TREE NEW))
+	   (EDRPLACA S (COPY-TREE NEW))
 	   (SETQ FOUND T))
 	  ((EDSUBST NEW OLD (CAR S))
 	   (SETQ FOUND T)))
     (COND ((AND (CDR S)
 		(NLISTP (CDR S))
 		(EQUAL OLD (CDR S)))
-	   (RPLACD S (COPY-TREE NEW))
+	   (EDRPLACD S (COPY-TREE NEW))
 	   (RETURN T)))))
 
 ;; EDSPLICE-OUT removes the cons cell CELL from the list PARENT.
@@ -382,7 +430,7 @@ their value can't be written to a file:~{ ~S~}"
 	 (DO ((P PARENT (CDR P)))
 	     ((NLISTP P) NIL)
 	   (COND ((EQ (CDR P) CELL)
-		  (RPLACD P (CDR CELL))
+		  (EDRPLACD P (CDR CELL))
 		  (RETURN T)))))))
 
 ;; Editor commands are recognized by name so that they work no matter
@@ -393,15 +441,56 @@ their value can't be written to a file:~{ ~S~}"
 	   (FIND-SYMBOL (SYMBOL-NAME X) "LISPEDIT"))
       X))
 
+;; How deeply commands may be nested.  An endless recursion must end before
+;; Lisp runs out of stack.
+(DEFPARAMETER *EDMAXDEPTH* 100)
+(DEFVAR *EDDEPTH* 0)
+
+;; True if the user was asked for commands
+(DEFVAR *EDINTERACTIVE* NIL)
+
 (DEFUN EDITS (S-ORIG &REST EDCOM)
-  (LET ((HANDLER NIL))
-    (HANDLER-BIND ((ERROR #'(LAMBDA (C)
-			      (AND HANDLER
-				   (FUNCALL HANDLER C)))))
-      (EDITS1 S-ORIG
-	      EDCOM
-	      #'(LAMBDA (FN)
-		  (SETQ HANDLER FN))))))
+  (COND ((NLISTP S-ORIG)
+	 (PRINT "NOT EDITABLE")
+	 (VALUES NIL 'CANT-EDIT))
+	(T (LET ((S (COPY-TREE S-ORIG))
+		 (*EDLOG* NIL)
+		 (*EDUNDO* NIL)
+		 (*EDDEPTH* 0)
+		 (*EDINTERACTIVE* (NULL EDCOM)))
+	     (MULTIPLE-VALUE-BIND (STATUS CHAIN MSG)
+		 (EDRUN EDCOM (CONS (LIST S) (LIST NIL)) 'TOP)
+	       (DECLARE (IGNORE CHAIN))
+	       (CASE STATUS
+		 ((NIL OK) (VALUES S 'OK))
+		 (SAVE (VALUES S 'SAVE))
+		 (STOP (VALUES S-ORIG 'STOP))
+		 (OTHERWISE
+		  (PRINC MSG *QUERY-IO*)
+		  (TERPRI *QUERY-IO*)
+		  (VALUES S-ORIG 'STOP))))))))
+
+;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
+;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
+;;     NIL      commands that are part of another command
+;;     BUILTIN  same, but ignore commands defined by the user
+;; Returns a status, the new chain, and an error message.  The status is
+;;     NIL      all commands were executed
+;;     ERROR    a command failed.  The chain is the one from before it.
+;;     OK, STOP, SAVE   that command was executed
+(DEFUN EDRUN (EDCOM CHAIN MODE)
+  (LET ((HANDLER NIL)
+	(*EDDEPTH* (1+ *EDDEPTH*)))
+    (COND ((> *EDDEPTH* *EDMAXDEPTH*)
+	   (VALUES 'ERROR CHAIN "COMMANDS NESTED TOO DEEPLY"))
+	  (T (HANDLER-BIND ((ERROR #'(LAMBDA (C)
+				       (AND HANDLER
+					    (FUNCALL HANDLER C)))))
+	       (EDRUN1 EDCOM
+		       CHAIN
+		       MODE
+		       #'(LAMBDA (FN)
+			   (SETQ HANDLER FN))))))))
 
 ;; The editor itself.  SET-HANDLER is called with a function that is to be
 ;; called with any error that is signalled.  If TRAP allows it, that
@@ -410,13 +499,12 @@ their value can't be written to a file:~{ ~S~}"
 ;;     READ   reading from the user: only trap errors in what was typed.
 ;;            Others, like end of file, would just occur again.
 ;;     NIL    trap nothing
-(DEFUN EDITS1 (S-ORIG EDCOM SET-HANDLER)
-  (PROG (CL CTLS CELLS TEMP X A B L (S (COPY-TREE S-ORIG))
-	     (BATCH (CONSP EDCOM))
-	     TRAP ERR OLD-CTLS OLD-CELLS)
-     (AND (NLISTP S)
-	  (PRINT "NOT EDITABLE")
-	  (RETURN (VALUES NIL 'CANT-EDIT)))
+(DEFUN EDRUN1 (EDCOM CHAIN MODE SET-HANDLER)
+  (PROG (CL CTLS CELLS TEMP X A B L
+	     (BATCH (OR (NOT (EQ MODE 'TOP))
+			(CONSP EDCOM)))
+	     TRAP ERR MSG STATUS NAME OLD-LOG
+	     (NEW CHAIN))
      (FUNCALL SET-HANDLER
 	      #'(LAMBDA (C)
 		  (COND ((OR (EQ TRAP T)
@@ -425,19 +513,34 @@ their value can't be written to a file:~{ ~S~}"
 				  (NOT (TYPEP C 'END-OF-FILE))))
 			 (SETQ ERR C)
 			 (GO LISPERR)))))
-     START
-     (SETQ CL S)
-     (SETQ CTLS (LIST CL))
-     (SETQ CELLS (LIST NIL))
+     (GO SETCHAIN)
+     SUBDONE
+     (COND ((EQ STATUS 'ERROR)
+	    (GO FAIL))
+	   (STATUS
+	    (RETURN (VALUES STATUS NEW))))
+     ;; NEW is the new edit chain
+     SETCHAIN
+     (SETQ CTLS (CAR NEW))
+     (SETQ CELLS (CDR NEW))
+     (SETQ CL (CAR CTLS))
      NEXT
      (SETQ TRAP T)
-     (SETQ OLD-CTLS CTLS)
-     (SETQ OLD-CELLS CELLS)
+     ;; CHAIN is still the one from before the last command
+     (COND ((EQ MODE 'TOP)
+	    (AND *EDLOG*
+		 (SETQ *EDUNDO* (CONS (CONS NAME (CONS CHAIN *EDLOG*))
+				      *EDUNDO*)))
+	    (SETQ *EDLOG* NIL)))
+     (SETQ CHAIN (CONS CTLS CELLS))
+     (SETQ OLD-LOG *EDLOG*)
      ;; All of the supplied commands were executed
      (AND BATCH
 	  (NULL EDCOM)
-	  (RETURN (VALUES S 'OK)))
+	  (RETURN (VALUES NIL CHAIN)))
      (SETQ L (COM-READ EDCOM))
+     (SETQ NAME (COND ((CONSP L) (CAR L))
+		      (T L)))
      (COND ((ATOM L)
 	    (GO ATOML)))
      (SETQ X (CAR L))
@@ -448,26 +551,17 @@ their value can't be written to a file:~{ ~S~}"
 	    (GO NUMCARX))
 	   ((NOT (SYMBOLP X))
 	    (GO ILLG))
-	   ((GET X 'DEEDITL)
-	    (SETQ EDCOM
-		  (APPEND
-		   (APPLY (GET X 'DEEDITL)
-			  (LIST L))
-		   EDCOM))
-	    (GO NEXT))
 	   (T (CASE (EDCOMNAME X)
 		(R (COND ((NOT (EDSUBST (CADR L)
 					(CAR L) CL))
 			  (EDMSG "NOT FOUND"))))
 		(N (COND ((NLISTP CL)
 			  (GO EMPTY)))
-		   (NCONC CL L))
+		   (EDNCONC CL L))
 		(US (COND ((AND (SYMBOLP (CAR L))
 				(SETQ TEMP
 				      (COPY-TREE (GET (CAR L) 'EDITVALUE))))
-			   (SETQ EDCOM
-				 (APPEND (SUBST TEMP (CAR L) (CDR L))
-					 EDCOM)))
+			   (SUBCOMS (SUBST TEMP (CAR L) (CDR L))))
 			  (T (GO ILLG))))
 		(MARK (COND ((AND (CAR L)
 				  (SYMBOLP (CAR L)))
@@ -480,45 +574,34 @@ their value can't be written to a file:~{ ~S~}"
 			  (SETQ CELLS (CDR TEMP))
 			  (SETQ CL (CAR CTLS)))
 			 (T (GO ILLG))))
-		(= (SETQ EDCOM
-			 (CONS 'UP
-			       (CONS (CONS 1 L) EDCOM))))
-		(MBD (SETQ EDCOM
-			   (CONS (CONS '= (SUBST (COPY-TREE (COND ((EDTAILP) (CAR CL))
-								    (T CL)))
-						 '* L))
-				 (CONS 1 EDCOM))))
+		(= (SUBCOMS (LIST 'UP (CONS 1 L)) 'BUILTIN))
+		(MBD (SUBCOMS (LIST (CONS '= (SUBST (COND ((EDTAILP) (CAR CL))
+							  (T CL))
+						    '* L))
+				    1)
+			      'BUILTIN))
 		;; If cexpr is a tail, extract from its first element
 		(XTR (AND (EDTAILP)
 			  (COND ((CONSP (CAR CL))
 				 (SETQ L (CONS 1 L)))
 				(T (GO ILLG))))
-		     (SETQ EDCOM
-			   (APPEND
-			    (CONS
-			     '(MARK LISPF4-XTR)
-			     (APPEND L
-				     '((LISPF4-XS LISPF4-XTR)
-				       (/ LISPF4-XTR)
-				       (US LISPF4-XTR
-					(= LISPF4-XTR)))))
-			    EDCOM)))
+		     (SUBCOMS (CONS
+			       '(MARK LISPF4-XTR)
+			       (APPEND L
+				       '((LISPF4-XS LISPF4-XTR)
+					 (/ LISPF4-XTR)
+					 (US LISPF4-XTR
+					  (= LISPF4-XTR)))))))
 		;; Internal to XTR: like S but uses the first element of a tail
 		(LISPF4-XS (SETF (GET (CAR L) 'EDITVALUE)
 				 (COND ((EDTAILP) (CAR CL))
 				       (T CL))))
-		(B (SETQ EDCOM
-			 (APPEND
-			  (LIST 'UP (CONS -1 L))
-			  EDCOM)))
-		(A (SETQ EDCOM
-			 (APPEND
-			  (LIST 'UP (CONS 'LISPF4-A L))
-			  EDCOM)))
+		(B (SUBCOMS (LIST 'UP (CONS -1 L)) 'BUILTIN))
+		(A (SUBCOMS (LIST 'UP (CONS 'LISPF4-A L)) 'BUILTIN))
 		;; Internal to A: insert after the first element
 		(LISPF4-A (COND ((NLISTP CL)
 				 (GO EMPTY)))
-			  (RPLACD CL (NCONC L (CDR CL))))
+			  (EDRPLACD CL (NCONC L (CDR CL))))
 		(ESET (COND (L (COND
 				 ((SYMBOLP (CAR L))
 				  (COND
@@ -543,22 +626,22 @@ their value can't be written to a file:~{ ~S~}"
 		    (CONS (CAR TEMP)
 			  (CDR TEMP))
 		    NIL))
-       (RO (NCONC (CAR TEMP)
-		  (CDR TEMP))
-	   (RPLACD TEMP NIL))
+       (RO (EDNCONC (CAR TEMP)
+		    (CDR TEMP))
+	   (EDRPLACD TEMP NIL))
        (RI (OR (INTEGERP (CADR L))
 	       (GO ILLG))
 	   (SETQ A (INTH (CAR TEMP)
 			 (CADR L)))
 	   (OR (CDR A)
 	       (GO EMPTY))
-	   (RPLACD TEMP (NCONC (CDR A)
-			       (CDR TEMP)))
-	   (RPLACD A NIL))
+	   (EDRPLACD TEMP (EDNCONC (CDR A)
+				   (CDR TEMP)))
+	   (EDRPLACD A NIL))
        (BO (EDSMASH TEMP
 		    (CAAR TEMP)
-		    (NCONC (CDAR TEMP)
-			   (CDR TEMP))))
+		    (EDNCONC (CDAR TEMP)
+			     (CDR TEMP))))
        (BI (COND ((NULL (CDR L))
 		  (SETQ A TEMP))
 		 ((NOT (INTEGERP (CADR L)))
@@ -569,7 +652,7 @@ their value can't be written to a file:~{ ~S~}"
 		 ((NULL (SETQ A (INTH CL (CADR L))))
 		  (GO EMPTY)))
 	   (SETQ B (CDR A))
-	   (RPLACD A NIL)
+	   (EDRPLACD A NIL)
 	   (EDSMASH TEMP (CONS (CAR TEMP)
 			       (CDR TEMP)) B))
        (OTHERWISE (GO ILLG)))
@@ -590,7 +673,7 @@ their value can't be written to a file:~{ ~S~}"
 		  ;; A is the cell before the n'th element
 		  ((NLISTP (CDR (SETQ A (INTH CL (- (1+ X))))))
 		   (GO EMPTY))
-		  (T (RPLACD A (NCONC L (CDR A))))))
+		  (T (EDRPLACD A (NCONC L (CDR A))))))
 	   ((EQL X 1)
 	    (COND (L (EDSMASH CL
 			      (CAR L)
@@ -613,7 +696,7 @@ their value can't be written to a file:~{ ~S~}"
 			      (CDDR CL)))))
 	   ((NLISTP (CDR (SETQ A (INTH CL (1- X)))))
 	    (GO EMPTY))
-	   (T (RPLACD A (NCONC L (CDDR A)))))
+	   (T (EDRPLACD A (NCONC L (CDDR A)))))
      (GO NEXT)
      ATOML
      (SETQ X L)
@@ -643,9 +726,21 @@ their value can't be written to a file:~{ ~S~}"
 	   (T (CASE (EDCOMNAME X)
 		(P (EDITPR CL NIL 2 (EDTAILP)))
 		(PP (EDITPR CL T 2 (EDTAILP)))
-		(OK (RETURN (VALUES S 'OK)))
-		(STOP (RETURN (VALUES S-ORIG 'STOP)))
-		(SAVE (RETURN (VALUES S 'SAVE)))
+		((OK STOP SAVE)
+		 (RETURN (VALUES (EDCOMNAME X) CHAIN)))
+		;; Not while another command is making changes
+		(UNDO (COND (*EDLOG* (GO ILLG))
+			    ((NULL *EDUNDO*)
+			     (EDMSG "NOTHING SAVED")))
+		      (SETQ NEW (EDUNDO1))
+		      (GO SETCHAIN))
+		(!UNDO (COND (*EDLOG* (GO ILLG))
+			     ((NULL *EDUNDO*)
+			      (EDMSG "NOTHING SAVED")))
+		       (DO ()
+			   ((NULL *EDUNDO*))
+			 (SETQ NEW (EDUNDO1)))
+		       (GO SETCHAIN))
 		(UP (COND ((NULL (CDR CTLS))
 			   (GO TOP))
 			  ;; No effect if cexpr is already a tail
@@ -661,7 +756,7 @@ their value can't be written to a file:~{ ~S~}"
 				    (SETQ CELLS (CONS CL CELLS)))))))
 		(E (SETQ X (EVAL (COM-READ EDCOM)))
 		   (COND ((AND (NULL EDCOM)
-			       (NOT BATCH))
+			       *EDINTERACTIVE*)
 			  (PRIN1 X *QUERY-IO*)
 			  (TERPRI *QUERY-IO*))))
 		(F (SETQ TEMP
@@ -674,8 +769,10 @@ their value can't be written to a file:~{ ~S~}"
 			    (SETQ CELLS (CDR TEMP))
 			    (SETQ CL (CAR CTLS))))
 		   (COND ((ATOM CL)
-			  (SETQ EDCOM (CONS 'UP EDCOM)))))
-		(! (GO START))
+			  (SUBCOMS '(UP) 'BUILTIN))))
+		(! (SETQ CTLS (LAST CTLS))
+		   (SETQ CELLS (LAST CELLS))
+		   (SETQ CL (CAR CTLS)))
 		(NX (COND ((NULL (CDR CTLS))
 			   (EDMSG "NO NEXT EXPRESSION")))
 		    (SETQ TEMP
@@ -695,10 +792,7 @@ their value can't be written to a file:~{ ~S~}"
 			  (SETF (GET A 'EDITVALUE) CL))
 			 (T (GO ILLG))))
 		(OTHERWISE (COND ((AND (SYMBOLP X) (GET X 'DEEDITA))
-				  (SETQ EDCOM
-					(APPEND
-					 (EVAL (GET X 'DEEDITA))
-					 EDCOM)))
+				  (SUBCOMS (EVAL (GET X 'DEEDITA))))
 				 (T (GO ILLG)))))))
      (GO NEXT)
      LISPERR
@@ -707,14 +801,22 @@ their value can't be written to a file:~{ ~S~}"
 	  (LISTEN *QUERY-IO*)
 	  (READ-LINE *QUERY-IO* NIL))
      (SETQ TRAP NIL)
-     (SETQ CTLS OLD-CTLS)
-     (SETQ CELLS OLD-CELLS)
-     (SETQ CL (CAR CTLS))
      (EDMSG (FORMAT NIL "ERROR: ~A" ERR))
      ILLG (EDMSG "ILLEGAL COMMAND")
      TOP  (EDMSG "ON TOP LEVEL")
      EMPTY
-     (EDMSG "LIST EMPTY")))
+     (EDMSG "LIST EMPTY")
+     FAIL
+     ;; The command must not have any effect
+     (SETQ TRAP NIL)
+     (EDRESTORE *EDLOG* OLD-LOG)
+     (SETQ *EDLOG* OLD-LOG)
+     (AND BATCH
+	  (RETURN (VALUES 'ERROR CHAIN MSG)))
+     (PRINC MSG *QUERY-IO*)
+     (TERPRI *QUERY-IO*)
+     (SETQ NEW CHAIN)
+     (GO SETCHAIN)))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
 #+:clisp (defmacro save-image (file) `(saveinitmem ,file))

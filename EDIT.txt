@@ -40,6 +40,10 @@ The following commands are implemented.
 
         OK               Saves the changes and leaves the editor
 	STOP             Exits the editor without saving
+	UNDO             Undoes the last command that changed something and has
+	                 not been undone yet, and goes back to where it was
+	                 given.  May be repeated.
+	!UNDO            Undoes all changes of this edit session
 	SAVE             Saves edit for future edit session (only EDITF).
 	                 The saved edit is ignored, with a message, if
 	                 the function has been redefined since.

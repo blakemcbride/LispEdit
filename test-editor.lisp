@@ -796,6 +796,44 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	      'cl:defun (read-from-string "defun")))
 
 ;;; ============================================================
+;;; 31. UNDO
+;;; ============================================================
+(format t "~%--- UNDO ---~%")
+
+(test-edits "UNDO" '(A B C) '((1 X) UNDO OK) '(A B C))
+(test-edits "UNDO only undoes the last change"
+	    '(A B C) '((1 X) (2 Y) UNDO OK) '(X B C))
+(test-edits "UNDO twice" '(A B C) '((1 X) (2 Y) (3) UNDO UNDO OK) '(X B C))
+(test-edits "UNDO skips commands that change nothing"
+	    '(A (B) C) '((1 X) 2 1 0 UNDO OK) '(A (B) C))
+(test-edits "UNDO restores the position"
+	    '(A (B C) D) '(2 (1 X) ! UNDO (2 Y) OK) '(A (B Y) D))
+(test-edits "!UNDO" '(A (B C) D) '((1 X) 2 (N E) (=) !UNDO (3 Z) OK)
+	    '(A (B C) Z))
+(test-batch-error "Nothing to UNDO" '(A B C) 'UNDO)
+(test-batch-error "Nothing to !UNDO" '(A B C) '(1 X) 'UNDO '!UNDO)
+(dolist (command '((1) (2) (1 X Y) (2 X Y) (-1 X Y) (-3 X Y) (N X Y) (BI 2 3)
+		   (BI 1) (BO 2) (BO 3) (LI 2) (LO 2) (RO 2) (RI 2 1) (R B Z)
+		   (R (E F) (G B)) (2 NIL)))
+  (test-edits (format nil "UNDO of ~S" command)
+	      '(A (B C) (D) (E F) B) (list command 'UNDO 'OK)
+	      '(A (B C) (D) (E F) B)))
+(dolist (command '((=) (= X Y) (A X Y) (B X Y) (MBD (Q * *)) (XTR 2) (1) (R C Z)))
+  (test-edits (format nil "UNDO of ~S in a sublist" command)
+	      '(A (B C) (B C)) (list 2 command 'UNDO '(N Z) 'OK)
+	      '(A (B C Z) (B C))))
+(test-edits "UNDO of a user command undoes all of it"
+	    '(A B C) '((ESET TWO (1 X) (2 Y)) TWO UNDO OK) '(A B C))
+(test-equal "A failed command changes nothing"
+	    '(A (B C) Z)
+	    (edit-from-string '(A (B C) D)
+			      "(ESET BAD 2 (1 X) (9 Y)) BAD (3 Z) OK " "LISPEDIT"))
+(test-batch-error "Endless recursion" '(A B C) '(ESET LOOP1 LOOP1) 'LOOP1)
+(test-equal "OK in a user command"
+	    '((X B C) OK)
+	    (multiple-value-list (edits '(A B C) '(ESET DONE (1 X) OK) 'DONE '(2 Y))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
