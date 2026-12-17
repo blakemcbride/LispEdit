@@ -444,8 +444,12 @@
 			  EDCOM)))
 		(A (SETQ EDCOM
 			 (APPEND
-			  (LIST 'UP (CONS -2 L))
+			  (LIST 'UP (CONS 'LISPF4-A L))
 			  EDCOM)))
+		;; Internal to A: insert after the first element
+		(LISPF4-A (COND ((NLISTP CL)
+				 (GO EMPTY)))
+			  (RPLACD CL (NCONC L (CDR CL))))
 		(ESET (COND (L (COND
 				 ((SYMBOLP (CAR L))
 				  (COND
@@ -511,8 +515,8 @@
 				      (CDR CL))))
 		   (EDSMASH CL (CAR L)
 			    (CDR L)))
-		  ((NLISTP
-		    (SETQ A (INTH CL (- (1+ X)))))
+		  ;; A is the cell before the n'th element
+		  ((NLISTP (CDR (SETQ A (INTH CL (- (1+ X))))))
 		   (GO EMPTY))
 		  (T (RPLACD A (NCONC L (CDR A))))))
 	   ((EQL X 1)
@@ -535,12 +539,9 @@
 				    (T (GO EMPTY)))))))
 		  (T (EDSMASH CL (CADR CL)
 			      (CDDR CL)))))
-	   ((NLISTP (SETQ A (INTH CL (1- X))))
+	   ((NLISTP (CDR (SETQ A (INTH CL (1- X)))))
 	    (GO EMPTY))
-	   (T (RPLACD A
-		      (COND ((CDR A)
-			     (NCONC L (CDDR A)))
-			    (T L)))))
+	   (T (RPLACD A (NCONC L (CDDR A)))))
      (GO NEXT)
      ATOML
      (SETQ X L)

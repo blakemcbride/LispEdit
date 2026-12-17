@@ -673,6 +673,22 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	      '(N D (E)) command))
 
 ;;; ============================================================
+;;; 28. Element numbers past the end
+;;; ============================================================
+(format t "~%--- Past the end ---~%")
+
+(test-batch-error "n past the end" '(A B C) 4)
+(test-batch-error "(n) past the end" '(A B C) '(4))
+(test-batch-error "(n x) past the end" '(A B C) '(4 X))
+(test-batch-error "(-n x) past the end" '(A B C) '(-4 X))
+(test-batch-error "(2) with one element" '(A) '(2))
+(test-batch-error "(2 x) in a dotted pair" '(A . B) '(2 X))
+(test-edits "(n x) at the end" '(A B C) '((3 X) OK) '(A B X))
+(test-edits "(-n x) at the end" '(A B C) '((-3 X) OK) '(A B X C))
+(test-edits "(A x) after the last element" '(A (B)) '(2 (A X Y) OK) '(A (B) X Y))
+(test-edits "(A x) after the only element" '((B)) '(1 (A X) OK) '((B) X))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
