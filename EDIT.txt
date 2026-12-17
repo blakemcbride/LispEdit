@@ -439,9 +439,11 @@ Notes on Common Lisp adaptation:
         marker in Common Lisp, these have been changed to (= e1 ...)
         and (=).
 
-        In SBCL, what follows a comma in a backquoted expression is a single
-        object to the editor.  It can be replaced but not searched or
-        changed inside.  In CLISP it is a list like any other.
+        To the editor, ,X in a backquoted expression is a list of two
+        elements: 1 is the comma and 2 is X.  The same goes for ,@X.  They
+        are printed as usual, except that CLISP shows ,X as (UNQUOTE X) if
+        it is by itself.  In CCL this is not possible, because it replaces
+        backquotes by calls of LIST* and so on when it reads them.
 
         Similarly, LISPF4 used (\ atm) to go to a marked position.
         Since "\" is the escape character in Common Lisp, this has

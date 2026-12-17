@@ -285,7 +285,114 @@ their value can't be written to a file:~{ ~S~}"
 ;; These are used before they are defined; some call each other.  Without this
 ;; some Lisps print a warning for each use.
 (DECLAIM (FTYPE FUNCTION
-		EDCOPY EDITS EDRUN EDRUN1 EDLEAVE EDLOCATE-NEXT EDNTH EDSAMECHAIN))
+		EDCOPY EDITS EDRUN EDRUN1 EDITL1 EDLEAVE EDLOCATE-NEXT EDNTH EDSAMECHAIN))
+
+;; How deeply commands are nested.  0 outside of the editor.
+(DEFVAR *EDDEPTH* 0)
+
+;; SBCL reads a comma in a backquoted expression as an object that is not a
+;; list, so commands could not look inside.  While an expression is edited,
+;; ,X is the list (UNQUOTE X), ,@X is (SPLICE X) and ,.X is (NSPLICE X), as they
+;; always are in CLISP.  EDIN makes a copy of X with such lists, and EDOUT turns
+;; them back into commas.  In other Lisps there is nothing to convert.
+
+;; If X is a comma object, return the list for it, else NIL.
+(DEFUN COMMA-TO-LIST (X)
+  #+:sbcl (AND (SB-INT:COMMA-P X)
+	       (LIST (CASE (SB-INT:COMMA-KIND X)
+		       (0 'UNQUOTE)
+		       (1 'NSPLICE)
+		       (OTHERWISE 'SPLICE))
+		     (SB-INT:COMMA-EXPR X)))
+  #-:sbcl (PROGN X NIL))
+
+;; If X is such a list, return the comma object for it, else NIL.
+(DEFUN LIST-TO-COMMA (X)
+  #+:sbcl (AND (CONSP X)
+	       (MEMBER (CAR X) '(UNQUOTE NSPLICE SPLICE))
+	       (CONSP (CDR X))
+	       (NULL (CDDR X))
+	       (SB-INT:UNQUOTE (CADR X) (CASE (CAR X)
+					  (UNQUOTE 0)
+					  (NSPLICE 1)
+					  (OTHERWISE 2))))
+  #-:sbcl (PROGN X NIL))
+
+;; Copy X, with everything in it, including the ends of lists, replaced by
+;; what the function CONVERT returns for it, unless that is NIL.
+(DEFUN EDCONVERT (X CONVERT)
+  (LET* ((HEAD (LIST NIL))
+	 (LAST HEAD)
+	 NEW)
+    (DO ()
+	(NIL)
+      (COND ((SETQ NEW (FUNCALL CONVERT X))
+	     (RPLACD LAST NEW)
+	     (RETURN (CDR HEAD)))
+	    ((NLISTP X)
+	     (RPLACD LAST X)
+	     (RETURN (CDR HEAD))))
+      (RPLACD LAST (LIST (EDCONVERT (CAR X) CONVERT)))
+      (SETQ LAST (CDR LAST))
+      (SETQ X (CDR X)))))
+
+(DEFUN EDIN (X)
+  (EDCONVERT X #'(LAMBDA (X)
+		   (LET ((L (COMMA-TO-LIST X)))
+		     (AND L
+			  (LIST (CAR L) (EDIN (CADR L))))))))
+
+;; True if there is a list in X that stands for a comma
+(DEFUN EDCOMMAS (X)
+  (DO ((X X (CDR X)))
+      ((NLISTP X) NIL)
+    (AND (OR (LIST-TO-COMMA X)
+	     (EDCOMMAS (CAR X)))
+	 (RETURN T))))
+
+;; Returns X itself if there is nothing to convert.
+(DEFUN EDOUT (X)
+  (COND ((EDCOMMAS X)
+	 (EDCONVERT X #'(LAMBDA (X)
+			  (AND (LIST-TO-COMMA X)
+			       (LIST-TO-COMMA (LIST (CAR X) (EDOUT (CADR X))))))))
+	(T X)))
+
+;; Same as EDIN and EDOUT, but change the list X itself.  EDIN-PLACE returns true
+;; if there were any commas.
+(DEFUN EDIN-PLACE (X)
+  (LET ((FOUND NIL))
+    (DO ()
+	((NLISTP X) FOUND)
+      (COND ((COMMA-TO-LIST (CAR X))
+	     (RPLACA X (COMMA-TO-LIST (CAR X)))
+	     (SETQ FOUND T)))
+      (COND ((COMMA-TO-LIST (CDR X))
+	     (RPLACD X (COMMA-TO-LIST (CDR X)))
+	     (SETQ FOUND T)))
+      (AND (EDIN-PLACE (CAR X))
+	   (SETQ FOUND T))
+      (SETQ X (CDR X)))))
+
+(DEFUN EDOUT-PLACE (X)
+  (DO ()
+      ((NLISTP X))
+    (EDOUT-PLACE (CAR X))
+    (COND ((LIST-TO-COMMA (CAR X))
+	   (RPLACA X (LIST-TO-COMMA (CAR X)))))
+    (COND ((LIST-TO-COMMA (CDR X))
+	   (EDOUT-PLACE (CDDR X))
+	   (RPLACD X (LIST-TO-COMMA (CDR X)))))
+    (SETQ X (CDR X))))
+
+;; Call FUNCTION, which changes the list X in place, while commas in X are
+;; lists.  An expression that is being edited must be left that way.
+(DEFUN WITH-COMMAS-AS-LISTS (X FUNCTION)
+  (LET ((BACK (OR (EDIN-PLACE X)
+		  (EQL *EDDEPTH* 0))))
+    (UNWIND-PROTECT (FUNCALL FUNCTION)
+      (AND BACK
+	   (EDOUT-PLACE X)))))
 
 ;; OK also keeps the state, but only of the last *EDMAXRECENT* things that were
 ;; edited: (((property . symbol) . state) ...), latest first.  Property is the
@@ -317,7 +424,7 @@ their value can't be written to a file:~{ ~S~}"
 ;; same as NOW, or NIL.
 (DEFUN EDRECALL (SYM PROPERTY NOW)
   (LET ((STATE (CDR (ASSOC (CONS PROPERTY SYM) *EDRECENT* :TEST #'EQUAL))))
-    (AND (EQUAL (CAR STATE) NOW)
+    (AND (EQUAL (CAR STATE) (EDIN NOW))
 	 STATE)))
 
 ;; Return the state to continue with, or NIL.  It is the one saved on SYM under
@@ -327,7 +434,7 @@ their value can't be written to a file:~{ ~S~}"
   (LET ((SAVED (GET SYM PROPERTY)))
     (COND ((NULL SAVED)
 	   (EDRECALL SYM PROPERTY NOW))
-	  ((EQUAL (CAR SAVED) NOW)
+	  ((EQUAL (EDIN (CAR SAVED)) (EDIN NOW))
 	   (CDR SAVED))
 	  (T (PRINC MSG *QUERY-IO*)
 	     (PRINC " - SAVED EDIT IGNORED" *QUERY-IO*)
@@ -658,15 +765,15 @@ their value can't be written to a file:~{ ~S~}"
 		(COND (X (PRINC ". " *QUERY-IO*)
 			 (PRIN1 X *QUERY-IO*)
 			 (PRINC " " *QUERY-IO*))))
-	     (COND (PP (PRIN1 (CAR X) *QUERY-IO*)
+	     (COND (PP (PRIN1 (EDOUT (CAR X)) *QUERY-IO*)
 		       (PRINC "    " *QUERY-IO*))
-		   (T (PRIN1 (CAR X) *QUERY-IO*)
+		   (T (PRIN1 (EDOUT (CAR X)) *QUERY-IO*)
 		      (PRINC " " *QUERY-IO*))))
 	   (PRINC ")" *QUERY-IO*)
 	   (TERPRI *QUERY-IO*))
-	  (T (COND (PP (PRIN1 X *QUERY-IO*)
+	  (T (COND (PP (PRIN1 (EDOUT X) *QUERY-IO*)
 		       (TERPRI *QUERY-IO*))
-		   (T (PRIN1 X *QUERY-IO*)
+		   (T (PRIN1 (EDOUT X) *QUERY-IO*)
 		      (TERPRI *QUERY-IO*)))))))
 
 ;; All changes to the expression being edited are made by the following
@@ -780,7 +887,7 @@ their value can't be written to a file:~{ ~S~}"
       (COND (WILD
 	     (PRIN1 X *QUERY-IO*)
 	     (PRINC "->" *QUERY-IO*)
-	     (PRIN1 RESULT *QUERY-IO*)
+	     (PRIN1 (EDOUT RESULT) *QUERY-IO*)
 	     (TERPRI *QUERY-IO*)))
       RESULT)))
 
@@ -839,7 +946,6 @@ their value can't be written to a file:~{ ~S~}"
 ;; How deeply commands may be nested.  An endless recursion must end before
 ;; Lisp runs out of stack.
 (DEFPARAMETER *EDMAXDEPTH* 100)
-(DEFVAR *EDDEPTH* 0)
 
 ;; True if the user was asked for commands
 (DEFVAR *EDINTERACTIVE* NIL)
@@ -883,7 +989,7 @@ their value can't be written to a file:~{ ~S~}"
 		  ;; Use a copy so that STOP has no effect on what was saved
 		  (STATE (EDCOPY (CAR BOX)))
 		  (S (COND (STATE (CAR STATE))
-			   (T (COPY-TREE S-ORIG))))
+			   (T (EDIN S-ORIG))))
 		  (START (COND (STATE (CADR STATE))
 			       (T (CONS (LIST S) (LIST NIL)))))
 		  (*EDMARKS* (THIRD STATE))
@@ -899,8 +1005,8 @@ their value can't be written to a file:~{ ~S~}"
 		    (RPLACA BOX (LIST S CHAIN *EDMARKS* *EDUNFIND* *EDPRINTED*
 				      *EDUNDO*)))
 	       (CASE STATUS
-		 ((NIL OK) (VALUES S 'OK))
-		 (SAVE (VALUES S 'SAVE))
+		 ((NIL OK) (VALUES (EDOUT S) 'OK))
+		 (SAVE (VALUES (EDOUT S) 'SAVE))
 		 (STOP (VALUES S-ORIG 'STOP))
 		 (OTHERWISE
 		  (PRINC MSG *QUERY-IO*)
@@ -1355,7 +1461,7 @@ their value can't be written to a file:~{ ~S~}"
 
 (DEFUN EDEVAL (X CHAIN)
   (LET ((*EDCHAIN* CHAIN))
-    (EVAL X)))
+    (EVAL (EDOUT X))))
 
 ;; For use in expressions that are evaluated by commands: the value is what
 ;; the current expression would be after the commands COMS.  (## in Interlisp)
@@ -1512,7 +1618,7 @@ their value can't be written to a file:~{ ~S~}"
      (SETQ X (CAR L))
      ;; The arguments may become part of S, so never use the originals:
      ;; they may be used again, or occur more than once (see MBD)
-     (SETQ L (COPY-TREE (CDR L)))
+     (SETQ L (EDIN (CDR L)))
      ;; In a location this is a segment even if X is also a command, except for
      ;; those with the keyword TO.  Elsewhere, (n TO x) is a replacement.
      (COND ((AND (EQ MODE 'LOCATE)
@@ -1669,14 +1775,14 @@ their value can't be written to a file:~{ ~S~}"
 		(M (EDDEFINE L))
 		(E (SETQ TEMP (EDEVAL (CAR L) CHAIN))
 		   (COND ((NULL (CADR L))
-			  (PRIN1 TEMP *QUERY-IO*)
+			  (PRIN1 (EDOUT TEMP) *QUERY-IO*)
 			  (TERPRI *QUERY-IO*))))
 		(S (COND ((OR (NULL (CAR L))
 			      (NOT (SYMBOLP (CAR L))))
 			  (GO ILLG)))
 		   (SETQ TEMP (CAAR (COND ((CDR L) (EDLOCATE-NEXT (CDR L) CHAIN))
 					  (T CHAIN))))
-		   (SET (CAR L) TEMP)
+		   (SET (CAR L) (EDOUT TEMP))
 		   (SETF (GET (CAR L) 'EDITVALUE) TEMP))
 		(I (SUBCOMS (LIST (CONS (COND ((ATOM (CAR L)) (CAR L))
 					      (T (EDEVAL (CAR L) CHAIN)))
@@ -1918,9 +2024,9 @@ their value can't be written to a file:~{ ~S~}"
 		(E (SETQ X (EDEVAL (COM-READ EDCOM) CHAIN))
 		   (COND ((AND (NULL EDCOM)
 			       *EDINTERACTIVE*)
-			  (PRIN1 X *QUERY-IO*)
+			  (PRIN1 (EDOUT X) *QUERY-IO*)
 			  (TERPRI *QUERY-IO*))))
-		(F (SETQ A (COM-READ EDCOM))
+		(F (SETQ A (EDIN (COM-READ EDCOM)))
 		   (SETQ TEMP
 			 (EDFIND1ST
 			  A
@@ -1943,7 +2049,7 @@ their value can't be written to a file:~{ ~S~}"
 			     ((CONSP (CDR TEMP))
 			      (RETURN))))
 		     (EDJUMP (EDSTEP 1 NEW)))
-		(BF (SETQ A (COM-READ EDCOM))
+		(BF (SETQ A (EDIN (COM-READ EDCOM)))
 		    (EDJUMP (EDFOUND A (EDFIND-BACK A CHAIN))))
 		(! (EDJUMP (CONS (LAST CTLS) (LAST CELLS))))
 		(DELETE (SUBCOMS '(UP LISPF4-DEL) 'BUILTIN))
@@ -2029,7 +2135,7 @@ their value can't be written to a file:~{ ~S~}"
   (MULTIPLE-VALUE-BIND (RESULT EXIT-TYPE)
       (APPLY #'EDITS EXPR COMS)
     (COND ((AND (EQ EXIT-TYPE 'OK)
-		(NOT (EQUAL RESULT EXPR)))
+		(NOT (EQUAL (EDIN RESULT) (EDIN EXPR))))
 	   (RPLACA EXPR (CAR RESULT))
 	   (RPLACD EXPR (CDR RESULT))
 	   (AND IFCHANGEDFN
@@ -2042,6 +2148,20 @@ their value can't be written to a file:~{ ~S~}"
 ;; EDITE, and MESS is printed first.  If a command in COMS fails, or after STOP,
 ;; nothing is changed and an error is signalled.
 (DEFUN EDITL (L &OPTIONAL COMS MESS)
+  (LET ((TOP (CAR (LAST L)))
+	NEW)
+    (OR (CONSP TOP)
+	(EDFAIL "NOT EDITABLE"))
+    (WITH-COMMAS-AS-LISTS TOP #'(LAMBDA ()
+				  (SETQ NEW (EDITL1 L COMS MESS))))
+    ;; A comma has no place in the list: stop above it
+    (DO ((L NEW (CDR L)))
+	((NULL L) NEW)
+      (AND (EQL *EDDEPTH* 0)
+	   (LIST-TO-COMMA (CAR L))
+	   (SETQ NEW (CDR L))))))
+
+(DEFUN EDITL1 (L COMS MESS)
   (LET ((CELLS (MAPLIST #'(LAMBDA (L)
 			    (COND ((NULL (CDR L))
 				   NIL)
@@ -2053,8 +2173,6 @@ their value can't be written to a file:~{ ~S~}"
 				  (T (EDFAIL "LOCATION UNCERTAIN"))))
 			L))
 	(LOG NIL))
-    (OR (CONSP (CAR (LAST L)))
-	(EDFAIL "NOT EDITABLE"))
     (COND (MESS
 	   (PRINC MESS *QUERY-IO*)
 	   (TERPRI *QUERY-IO*)))
@@ -2078,13 +2196,14 @@ their value can't be written to a file:~{ ~S~}"
 
 ;; True if X matches the pattern PAT
 (DEFUN EDIT4E (PAT X)
-  (AND (EDMATCH PAT X)
+  (AND (EDMATCH (EDIN PAT) (EDIN X))
        T))
 
 ;; True if the command F PAT would succeed at the top level of X
 (DEFUN EDITFINDP (X PAT)
-  (AND (EDFIND1ST PAT X (LIST X) (LIST NIL))
-       T))
+  (LET ((X (EDIN X)))
+    (AND (EDFIND1ST (EDIN PAT) X (LIST X) (LIST NIL))
+	 T)))
 
 ;; Like the command (R OLD NEW) with the current expression EXPR, which is
 ;; changed and returned.  Signals an error if there is no OLD, and also prints a
@@ -2101,10 +2220,13 @@ their value can't be written to a file:~{ ~S~}"
     (COND ((AND CHARFLG (NAMEP OLD) (NAMEP NEW))
 	   (SETQ OLD (ANYWHERE OLD))
 	   (SETQ NEW (ANYWHERE NEW))))
-    (COND ((COND ((> *EDDEPTH* 0)	; called by a command, so can be undone
-		  (EDSUBST NEW OLD EXPR))
-		 (T (LET ((*EDLOG* NIL))
-		      (EDSUBST NEW OLD EXPR))))
+    (COND ((WITH-COMMAS-AS-LISTS
+	    EXPR
+	    #'(LAMBDA ()
+		(COND ((> *EDDEPTH* 0)	; called by a command, so can be undone
+		       (EDSUBST (EDIN NEW) (EDIN OLD) EXPR))
+		      (T (LET ((*EDLOG* NIL))
+			   (EDSUBST (EDIN NEW) (EDIN OLD) EXPR))))))
 	   EXPR)
 	  (T (COND (ERRORFLG
 		    (PRINC OLD *QUERY-IO*)
@@ -2112,11 +2234,12 @@ their value can't be written to a file:~{ ~S~}"
 		    (TERPRI *QUERY-IO*)))
 	     (EDFAIL "NOT FOUND")))))
 
-;; The source of the function or macro FN, or NIL if it is not known
+;; The source of the function or macro FN, or NIL if it is not known.  This is
+;; for searching: commas are lists.
 (DEFUN FUNCTION-SOURCE (FN)
   (MULTIPLE-VALUE-BIND (SYM FNCELL)
       (FUNCTION-PLACE FN)
-    (GET SYM FNCELL)))
+    (EDIN (GET SYM FNCELL))))
 
 ;; True if an element of X at any depth, or an atom after a dot, matches PAT
 (DEFUN EDCONTAINS (PAT X)
@@ -2131,7 +2254,7 @@ their value can't be written to a file:~{ ~S~}"
 ;; Replace FROM by TO in the definition of the function FN.  Returns FN, or NIL
 ;; if there is no FROM in it.
 (DEFUN CHANGENAME (FN FROM TO)
-  (COND ((EDCONTAINS FROM (CDR (FUNCTION-SOURCE FN)))
+  (COND ((EDCONTAINS (EDIN FROM) (CDR (FUNCTION-SOURCE FN)))
 	 (EDITF1 FN (LIST (LIST 'R FROM TO))))))
 
 ;; A pattern for any of ATOMS

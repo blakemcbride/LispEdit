@@ -1872,6 +1872,114 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 		   (cddr (function-source (find-symbol "C1" "LISPEDIT-TEST-6")))))))))
 
 ;;; ============================================================
+;;; 61. Commas in backquoted expressions
+;;; ============================================================
+(format t "~%--- Backquote ---~%")
+
+;; CCL expands backquotes when it reads them, so this is not for CCL.
+#-:ccl
+(defmacro bq1 (x &rest y) `(list ,(car x) ,@(cdr y) (tag . ,y)))
+#-:ccl
+(cl:defun bq1-after (&rest commands)
+  "Edit BQ1 and return what a call of it expands to"
+  (type-commands "" #'(lambda () (editf1 'bq1 commands)))
+  (macroexpand-1 '(bq1 (p1 q1) r1 s1)))
+#-:ccl
+(test-equal "EDITF without changes keeps commas" '(list p1 s1 (tag r1 s1))
+	    (bq1-after 'ok))
+#-:ccl
+(test-equal "F finds what follows a comma" '(list (q1) s1 (tag r1 s1))
+	    (bq1-after 'f 'car '(1 cdr)))
+#-:ccl
+(test-equal "R after ,@" '(list (q1) r1 s1 (tag r1 s1))
+	    (bq1-after '(r (cdr y) (append y nil))))
+#-:ccl
+(test-equal "UNDO after OK" '(list (q1) s1 (tag r1 s1))
+	    (bq1-after 'unblock 'undo))
+#-:ccl
+(test-equal "DELETE an expression with its comma" '(list s1 (tag r1 s1))
+	    (bq1-after 'f '(cdr x) '!0 'delete))
+#-:ccl
+(test-equal "What follows a dot and a comma" '(list s1 (tag p1 q1))
+	    (bq1-after '(lc tag 3) '(= x)))
+#-:ccl
+(test-equal "INSERT an expression with a comma" '(list s1 (p1 q1) (tag p1 q1))
+	    (bq1-after (list 'insert (second (second '`(z ,x))) 'before '(tag --))))
+#-:ccl
+(test-equal "SAVE and continue" '(list s1 (p1 q1) (tag2 p1 q1))
+	    (progn (bq1-after 'f 'tag 'save)
+		   (bq1-after '(1 tag2))))
+#-:ccl
+(cl:defun define-bq2 ()
+  (eval (read-from-string "(defmacro bq2 (x) `(list ,x))")))
+#-:ccl
+(test-equal "A saved edit still applies if the same definition is read again" '(list z2 z2)
+	    (progn (define-bq2)
+		   (type-commands "" #'(lambda () (editf bq2 '(r (list --) (list . $)) 'stop)))
+		   (type-commands "" #'(lambda ()
+					 (editf bq2 'f 'list
+						(list 'n (second (second '`(z ,x)))) 'save)))
+		   (define-bq2)
+		   (type-commands "" #'(lambda () (editf bq2 'ok)))
+		   (macroexpand-1 '(bq2 z2))))
+#-:ccl
+(test-equal "Commas are printed as such"
+	    ;; CLISP prints (UNQUOTE X) if it is not inside of a backquote
+	    '("`(LIST ,X ,@Y)" #+:clisp "(SYSTEM::UNQUOTE X)" #-:clisp ",X")
+	    (let ((*print-pretty* t))
+	      (list (string-trim '(#\Newline)
+				 (output-of #'(lambda () (edits '(z `(list ,x ,@y)) 2 '??))))
+		    (string-trim '(#\Newline)
+				 (output-of #'(lambda () (edits '(z `(list ,x ,@y)) 'f 'x '0 '0 2 '??)))))))
+#-:ccl
+(defun bq3 (x) `(bold ,(old x)))
+#-:ccl
+(defun old (x) x)
+#-:ccl
+(defun new (x) (list x))
+#-:ccl
+(test-equal "FINDCALLERS looks after commas" t
+	    (and (member 'bq3 (findcallers 'old)) t))
+#-:ccl
+(test-equal "CHANGENAME after a comma" '(bq3 (bold (1)))
+	    (list (changename 'bq3 'old 'new) (bq3 1)))
+#-:ccl
+(test-equal "EDITFINDP and EDIT4E" '(t t)
+	    (list (editfindp '(z `(y ,(f1 c))) '(f1 &))
+		  (and (edit4e '(z --) '(z `(y ,x))) t)))
+#-:ccl
+(cl:defun comma-form ()
+  (copy-tree '(let ((v 7)) `(m1 ,v))))
+#-:ccl
+(test-equal "ESUBST in place" '(n1 8)
+	    (let ((form (comma-form)))
+	      (esubst 'n1 'm1 form)
+	      (esubst '(+ v 1) 'v (third form))
+	      (eval form)))
+#-:ccl
+(test-equal "EDITE in place" '(m1 8)
+	    (let ((form (comma-form)))
+	      (edite form '(bf v (= (+ v 1))))
+	      (eval form)))
+#-:ccl
+(test-equal "EDITL in place" '(m1 8)
+	    (let ((form (comma-form)))
+	      (editl (list form) '(bf v (= (+ v 1))))
+	      (eval form)))
+#-:ccl
+(test-equal "EDITL with an error leaves the commas" '(m1 7)
+	    (let ((form (comma-form)))
+	      (handler-case (editl (list form) '(bf v (= 3) (99)))
+		(editor-error () nil))
+	      (eval form)))
+#-:ccl
+(test-equal "Evaluation in I" '(a1 (b1 1))
+	    (edits '(a1) '(i n `(b1 ,(+ 0 1)))))
+#-:ccl
+(test-equal "Evaluation in E" (format nil "(B1 1)~%")
+	    (output-of #'(lambda () (edits '(a1) '(e `(b1 ,(+ 0 1)))))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
