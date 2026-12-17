@@ -1078,6 +1078,27 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 			   (edits '(A "b c" |x y| (D "e")) 2 'UP 'P))))
 
 ;;; ============================================================
+;;; 40. Changing the top level
+;;; ============================================================
+(format t "~%--- Changing the top level ---~%")
+
+(test-edits "(= x) at the top level" '(A B) '((= (X Y Z)) (2 Q) OK) '(X Q Z))
+(test-edits "MBD at the top level" '(PRINT X) '((MBD (COND (T *))) OK)
+	    '(COND (T (PRINT X))))
+(test-edits "MBD without * at the top level" '(PRINT X) '((MBD RETURN) (1 Q) OK)
+	    '(Q (PRINT X)))
+(test-edits "MBD with two * at the top level"
+	    '(P X) '((MBD (Q * *)) 2 (2 Y) OK) '(Q (P Y) (P X)))
+(test-edits "XTR at the top level"
+	    '(COND ((NULL L) NIL) (T (PRINT L))) '((XTR 3 2) (2 M) OK) '(PRINT M))
+(test-edits "REPLACE at the top level" '(A (B C)) '(2 (REPLACE ! WITH (X Y)) OK) '(X Y))
+(test-edits "UNDO at the top level" '(PRINT X) '((MBD RETURN) UNDO OK) '(PRINT X))
+(test-batch-error "(= x y) at the top level" '(A B) '(= (X) (Y)))
+(test-batch-error "(= x) with an atom at the top level" '(A B) '(= X))
+(test-batch-error "XTR of an atom at the top level" '(A B) '(XTR 2))
+(test-batch-error "MBD of two expressions at the top level" '(A B) '(MBD (X *) (Y *)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

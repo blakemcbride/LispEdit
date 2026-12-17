@@ -116,6 +116,7 @@ Expression editing:
   Replacing:
         (n e1 ...)       n >= 1 replaces the n'th expression by e1 ...
         (= e1 ...)       Replaces the entire current expression by e1 ...
+	                 The top level can only be replaced by one list.
         (R x y)          All occurrences of x are replaced by y in cexpr.
 	                 x may be a pattern, see below.  It is an error
 	                 if there are no occurrences.  $ in y stands for
