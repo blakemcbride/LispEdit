@@ -22,17 +22,22 @@ Note that indexing of n'th element begins at 1, not 0.
  
 Several edit functions are implemented:
  
-        (EDITF fn edcom)      edit a function or macro.  Value = fn.
-        (EDITS s edcom)       edit any s-expr.  Value = s
-	(EDITV v edcom)       edit variable v.  Value = v.
-	(EDITP s edcom)       edit the property list associated with s.
+        (EDITF fn c1 ...)     edit a function or macro.  Value = fn.
+        (EDITS s c1 ...)      edit any s-expr.  Values = the edited s-expr and
+	                      OK, STOP, SAVE or CANT-EDIT.
+	(EDITV v c1 ...)      edit variable v.  Value = v.
+	(EDITP s c1 ...)      edit the property list associated with s.
 	                      Value = s.
-                              edcom = list of edit commands
-                              (or NIL).  If edcom is non-NIL the commands
-	                      will be executed and the editor will exit.
-	                      If one of them causes an error, a message is
-	                      printed, the rest are ignored, and no changes
-	                      are saved (as with STOP).
+
+Do not quote fn, v or s (except the s of EDITS, which is evaluated).
+
+c1 ... are edit commands.  If there are none, the editor asks for them.
+Otherwise the commands are executed and the editor exits, as if the last
+one were followed by OK.  If one of them causes an error, a message is
+printed, the rest are ignored, and no changes are saved (as with STOP).
+Each command is a separate argument and is evaluated, so quote it.  Ex.:
+
+        (EDITF FOO '(R X Y) 'F 'PRINT '(N Z))
 
 In what follows cexpr is the current expression.
  
