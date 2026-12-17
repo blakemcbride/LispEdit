@@ -288,12 +288,83 @@ their value can't be written to a file:~{ ~S~}"
 	 CELL)
 	(T (EDMEMB X PARENT))))
 
+;; Patterns used by F and R:
+;;     &                 matches anything
+;;     --                as an element of a list, matches any number of elements
+;;     (*ANY* p1 ...)    matches what any of the patterns matches
+;;     a symbol with $   each $ matches any number of characters in the name
+;;                       of a symbol or in a string.  $ alone is not special.
+;;     a list            matches a list whose elements match
+;;     anything else     matches what is EQUAL
+
+(DEFUN EDNAMEP (X NAME)
+  (AND (SYMBOLP X)
+       (EQUAL (SYMBOL-NAME X) NAME)))
+
+(DEFUN EDWILDP (X)
+  (AND (SYMBOLP X)
+       (FIND #\$ (SYMBOL-NAME X))
+       (NOT (EDNAMEP X "$"))))
+
+;; Match the strings PAT and STR.  Returns NIL or (T . list of the strings
+;; that the $'s matched).
+(DEFUN EDWILD (PAT STR)
+  (LET ((I (POSITION #\$ PAT)))
+    (COND ((NULL I)
+	   (AND (STRING= PAT STR)
+		(LIST T)))
+	  ((AND (<= I (LENGTH STR))
+		(STRING= PAT STR :END1 I :END2 I))
+	   (DO ((J I (1+ J))
+		(REST NIL))
+	       ((> J (LENGTH STR)) NIL)
+	     (AND (SETQ REST (EDWILD (SUBSEQ PAT (1+ I))
+				     (SUBSEQ STR J)))
+		  (RETURN (CONS T (CONS (SUBSEQ STR I J)
+					(CDR REST))))))))))
+
+;; Match the symbol with $ PAT against any expression.  Returns like EDWILD.
+(DEFUN EDWILDMATCH (PAT X)
+  (AND X
+       (OR (SYMBOLP X)
+	   (STRINGP X))
+       (EDWILD (SYMBOL-NAME PAT) (STRING X))))
+
+;; SHOW is a function to call with everything that a symbol with $ matched
+(DEFUN EDMATCH (PAT X &OPTIONAL SHOW)
+  (COND ((EDWILDP PAT)
+	 (AND (EDWILDMATCH PAT X)
+	      (PROGN (AND SHOW (FUNCALL SHOW X))
+		     T)))
+	((NLISTP PAT)
+	 (OR (EQUAL PAT X)
+	     (EDNAMEP PAT "&")))
+	((EDNAMEP (CAR PAT) "*ANY*")
+	 (SOME #'(LAMBDA (P) (EDMATCH P X SHOW))
+	       (CDR PAT)))
+	((EDNAMEP (CAR PAT) "--")
+	 (OR (NULL (CDR PAT))
+	     (DO ((X X (CDR X)))
+		 ((NLISTP X)
+		  (EDMATCH (CDR PAT) X SHOW))
+	       (AND (EDMATCH (CDR PAT) X SHOW)
+		    (RETURN T)))))
+	(T (AND (CONSP X)
+		(EDMATCH (CAR PAT) (CAR X) SHOW)
+		(EDMATCH (CDR PAT) (CDR X) SHOW)))))
+
+;; Tell the user what was matched
+(DEFUN EDSHOW (X)
+  (PRINC "=" *QUERY-IO*)
+  (PRIN1 X *QUERY-IO*)
+  (TERPRI *QUERY-IO*))
+
 ;; The find functions return (ctls . cells) for the expression found, or NIL.
 (DEFUN EDFIND1ST2 (A S TRC CELLS)
   (PROG (RES)
    LOOP (COND ((NLISTP S)
 	       (RETURN))
-	      ((EQUAL A (CAR S))
+	      ((EDMATCH A (CAR S))
 	       (RETURN (CONS (CONS (CAR S) TRC)
 			     (CONS S CELLS))))
 	      ((SETQ RES
@@ -313,7 +384,9 @@ their value can't be written to a file:~{ ~S~}"
 			  (CONS TEMP CELLS))))
 	   ((SETQ TEMP
 		  (EDFIND1ST2 A
-			      (COND ((EQUAL (CAR S) A)
+			      ;; Finding an atom there would not move
+			      (COND ((AND (NLISTP (CAR S))
+					  (EDMATCH A (CAR S)))
 				     (CDR S))
 				    (T S))
 			      TRC
@@ -450,14 +523,58 @@ their value can't be written to a file:~{ ~S~}"
     (TERPRI *QUERY-IO*)
     (CADR ENTRY)))
 
-;; Replace OLD by copies of NEW throughout the list S, destructively.  NIL only
+;; Return what is to replace X, which matched the pattern OLD.  If OLD is a
+;; symbol with $, the $'s in NEW stand for what those in OLD matched.
+;; Otherwise $ stands for X.
+(DEFUN EDREPLACEMENT (NEW OLD X)
+  (LET ((WILD (EDWILDP OLD))
+	(MATCHED (AND (EDWILDP OLD)
+		      (CDR (EDWILDMATCH OLD X))))
+	RESULT)
+    (LABELS ((FILL-IN (Y)
+	       (COND ((CONSP Y)
+		      (CONS (FILL-IN (CAR Y))
+			    (FILL-IN (CDR Y))))
+		     ((AND WILD
+			   (OR (EDWILDP Y)
+			       (EDNAMEP Y "$")))
+		      (FILL-NAME (SYMBOL-NAME Y)))
+		     ((EDNAMEP Y "$")
+		      (COPY-TREE X))
+		     (T Y)))
+	     (FILL-NAME (NAME)
+	       (LET* ((M MATCHED)
+		      (NAME (WITH-OUTPUT-TO-STRING (S)
+			      (MAP NIL
+				   #'(LAMBDA (CH)
+				       (COND ((EQL CH #\$)
+					      (AND M (WRITE-STRING (CAR M) S))
+					      (SETQ M (CDR M)))
+					     (T (WRITE-CHAR CH S))))
+				   NAME))))
+		 (COND ((STRINGP X)
+			NAME)
+		       ;; Nothing can be added to the package COMMON-LISP
+		       ((MEMBER (SYMBOL-PACKAGE X)
+				(LIST NIL (FIND-PACKAGE "COMMON-LISP")))
+			(VALUES (INTERN NAME)))
+		       (T (VALUES (INTERN NAME (SYMBOL-PACKAGE X))))))))
+      (SETQ RESULT (FILL-IN NEW))
+      (COND (WILD
+	     (PRIN1 X *QUERY-IO*)
+	     (PRINC "->" *QUERY-IO*)
+	     (PRIN1 RESULT *QUERY-IO*)
+	     (TERPRI *QUERY-IO*)))
+      RESULT)))
+
+;; Replace what matches OLD by NEW throughout the list S, destructively.  NIL only
 ;; matches an element, not the end of a list.  Returns true if OLD was found.
 (DEFUN EDSUBST (NEW OLD S)
   (DO ((S S (CDR S))
        (FOUND NIL))
       ((NLISTP S) FOUND)
-    (COND ((EQUAL OLD (CAR S))
-	   (EDRPLACA S (COPY-TREE NEW))
+    (COND ((EDMATCH OLD (CAR S))
+	   (EDRPLACA S (EDREPLACEMENT NEW OLD (CAR S)))
 	   (SETQ FOUND T))
 	  ((EDSUBST NEW OLD (CAR S))
 	   (SETQ FOUND T)))
@@ -822,13 +939,15 @@ their value can't be written to a file:~{ ~S~}"
 			       *EDINTERACTIVE*)
 			  (PRIN1 X *QUERY-IO*)
 			  (TERPRI *QUERY-IO*))))
-		(F (SETQ TEMP
+		(F (SETQ A (COM-READ EDCOM))
+		   (SETQ TEMP
 			 (EDFIND1ST
-			  (COM-READ EDCOM)
+			  A
 			  CL CTLS CELLS))
 		   (COND ((NULL TEMP)
 			  (EDMSG "NOT FOUND"))
-			 (T (SETQ CTLS (CAR TEMP))
+			 (T (EDMATCH A (CAAR TEMP) #'EDSHOW)
+			    (SETQ CTLS (CAR TEMP))
 			    (SETQ CELLS (CDR TEMP))
 			    (SETQ CL (CAR CTLS))))
 		   (COND ((ATOM CL)

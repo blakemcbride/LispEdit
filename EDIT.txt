@@ -69,10 +69,23 @@ Positioning the cexpr:
 	                 right of the original cexpr.  No effect if cexpr is
 	                 already such a tail.
         F expr           searches the first occurrence of expr
-                         in the cexpr regardless of level
+                         in the cexpr regardless of level, and then after
+	                 it.  expr may be a pattern, see below.
 
         (MARK atm)       Set atom atm to the current edit position.
 	(/ atm)	         Go to position marked by atom atm
+
+Patterns for F and R:
+
+	&                Matches any expression.
+	--               In a list, matches any number of elements.
+	                 Ex.: F (SETQ X --)
+	(*ANY* p1 ...)   Matches what any of the patterns matches.
+	VER$             $ in a symbol matches any characters in a symbol or
+	                 string.  $X$ matches any that contains X.  What was
+	                 found is printed.  $ in a string and the symbol $
+	                 have no special meaning.
+	Anything else matches an equal expression.
 
 Expression editing:
 
@@ -85,8 +98,12 @@ Expression editing:
         (n e1 ...)       n >= 1 replaces the n'th expression by e1 ...
         (= e1 ...)       Replaces the entire current expression by e1 ...
         (R x y)          All occurrences of x are replaced by y in cexpr.
-	                 x may be any expression.  It is an error if
-	                 there are none.
+	                 x may be a pattern, see below.  It is an error
+	                 if there are no occurrences.  $ in y stands for
+	                 the expression that was replaced.  If x is a
+	                 symbol with $'s, those in y stand for the
+	                 characters that they matched.  Ex.:
+	                 (R (SETQ X &) (PRINT $)), (R FOO$ FIE$)
         (MBD e1 ...)     Replace cexpr with e1 ... and allow * to represent
 	                 the original expression.
 	                 Ex.:  We have (PRINT X) and we want

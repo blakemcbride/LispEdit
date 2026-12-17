@@ -878,6 +878,49 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(A (P Y)) '(2 (MBD RETURN) (1 Z) OK) '(A (Z (P Y))))
 
 ;;; ============================================================
+;;; 34. Patterns
+;;; ============================================================
+(format t "~%--- Patterns ---~%")
+
+(test-edits "F (x &)" '(A (NUL X) (NUL Y Z)) '(F (NUL & &) (1 Q) OK) '(A (NUL X) (Q Y Z)))
+(test-edits "F (x --)" '(A (CDR) (CDR X Y)) '(2 (N W) ! F (CDR X --) (1 Q) OK)
+	    '(A (CDR W) (Q X Y)))
+(test-edits "-- matches no elements" '(A (CDR)) '(F (CDR --) (1 Q) OK) '(A (Q)))
+(test-edits "-- in the middle" '(Z (A B C) (A B C (D) E)) '(F (A -- (&) --) (1 Q) OK)
+	    '(Z (A B C) (Q B C (D) E)))
+(test-batch-error "-- must be followed by a match" '(Z (A B C (D) E)) 'F '(A -- (&)))
+(test-edits "& in a dotted pair" '(Z (A . B)) '(F (A . &) (1 Q) OK) '(Z (Q . B)))
+(test-edits "*ANY*" '(Z (A) (B)) '(F ((*ANY* B C)) (1 Q) OK) '(Z (A) (Q)))
+(test-edits "$ in F" '(Z (VERYLONGATOM X)) '(F VER$ (1 Q) OK) '(Z (Q X)))
+(test-edits "$ matches a string" '(Z "VERYLONG") '(F $LONG$ (1 Q) OK) '(Z Q))
+(test-batch-error "$ only matches where it is" '(Z VERYLONGATOM) 'F '$LONG)
+(test-edits "F (x --) in the first element" '((A B) C) '(F (A --) (1 Q) OK) '((Q B) C))
+(test-edits "Patterns do not depend on the package"
+	    '(Z (A B)) '(F (A cl-user::&) (1 Q) OK) '(Z (Q B)))
+(let* ((out (make-string-output-stream))
+       (*query-io* (make-two-way-stream (make-string-input-stream "") out)))
+  (edits '(Z (SETQ VERYLONG X)) 'F '(SETQ VER$ &))
+  (test-equal "F shows what $ matched" (format nil "=VERYLONG~%")
+	      (get-output-stream-string out)))
+
+(test-edits "R with &" '(A (SETQ X 1) (SETQ Y 2) (SETQ X 3))
+	    '((R (SETQ X &) (PRINT $)) OK)
+	    '(A (PRINT (SETQ X 1)) (SETQ Y 2) (PRINT (SETQ X 3))))
+(test-edits "R with $ at the end" '(FOO FOO2 (XFOO1)) '((R FOO$ FIE$) OK)
+	    '(FIE FIE2 (XFOO1)))
+(test-edits "R with two $" '(FOO FOO2 (XFOO1)) '((R $FOO$ $FIE$) OK)
+	    '(FIE FIE2 (XFIE1)))
+(test-edits "R only replaces the first in each name" '(LIST (CADR X) (CADDR Y))
+	    '((R $D$ $A$) OK) '(LIST (CAAR X) (CAADR Y)))
+(test-edits "R with $ only in the pattern" '(AND/OR) '((R $/$ $) OK) '(AND))
+(test-edits "R with $ in a list" '(FOO1 FLU1) '((R $1 (CAR $)) OK)
+	    '((CAR FOO) (CAR FLU)))
+(test-edits "R with $ in strings" '("FOOX" B) '((R FOO$ FIE$) OK) '("FIEX" B))
+(test-edits "$ in a string pattern is an ordinary character"
+	    '("$5" "X5") '((R "$5" "$6") OK) '("$6" "X5"))
+(test-edits "UNDO of R with $" '(FOO1 (FOO2)) '((R FOO$ FIE$) UNDO OK) '(FOO1 (FOO2)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
