@@ -688,6 +688,9 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "(A x) after the last element" '(A (B)) '(2 (A X Y) OK) '(A (B) X Y))
 (test-edits "(A x) after the only element" '((B)) '(1 (A X) OK) '((B) X))
 
+(test-batch-error "(BI n m) with m before n" '(A B C D) '(BI 3 1))
+(test-edits "(BI n n)" '(A B C D) '((BI 3 3) OK) '(A B (C) D))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

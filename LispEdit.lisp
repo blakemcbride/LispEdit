@@ -494,6 +494,9 @@
 		  (SETQ A TEMP))
 		 ((NOT (INTEGERP (CADR L)))
 		  (GO ILLG))
+		 ;; Must not end before it starts
+		 ((< (CADR L) (CAR L))
+		  (GO ILLG))
 		 ((NULL (SETQ A (INTH CL (CADR L))))
 		  (GO EMPTY)))
 	   (SETQ B (CDR A))
