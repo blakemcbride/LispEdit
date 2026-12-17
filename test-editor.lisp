@@ -1099,6 +1099,20 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-batch-error "MBD of two expressions at the top level" '(A B) '(MBD (X *) (Y *)))
 
 ;;; ============================================================
+;;; 41. EDITF and SETF functions
+;;; ============================================================
+(format t "~%--- EDITF and SETF functions ---~%")
+
+(defun no-def-fn (x) (list x))
+(test-equal "EDITF does not store what is not a definition"
+	    '("NOT A DEFINITION" (LAMBDA (X) (LIST X)) (5))
+	    (list (subseq (output-of #'(lambda () (editf no-def-fn '(mbd progn)))) 0 16)
+		  (get 'no-def-fn 'fncell)
+		  (no-def-fn 5)))
+(editf no-def-fn '(xtr 2) 3 '(n 1))
+(test-equal "That edit can be continued" '(5 1) (no-def-fn 5))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

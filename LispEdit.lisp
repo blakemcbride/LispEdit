@@ -232,6 +232,12 @@ their value can't be written to a file:~{ ~S~}"
 	     (TERPRI *QUERY-IO*)
 	     (RETURN ',FN)))
       (MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE) (EDITS (OR ESF VF) ,@L))
+      ;; Don't store something that can't be a definition
+      (COND ((AND (EQ EXIT-TYPE 'OK)
+		  (NOT (EQ (CAR RESULT) (CAR VF))))
+	     (PRINC "NOT A DEFINITION - EDIT SAVED, FUNCTION NOT CHANGED" *QUERY-IO*)
+	     (TERPRI *QUERY-IO*)
+	     (SETQ EXIT-TYPE 'SAVE)))
       (CASE EXIT-TYPE
 	(OK (REMPROP ',FN 'EDIT-SAVE)
 	    (SETF (GET ',FN 'FNCELL) RESULT)
