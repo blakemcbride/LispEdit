@@ -187,6 +187,12 @@ Expression editing:
 	                 Like (= e1 ...) at loc.
 	(DELETE loc)     Like (=) at loc.
 
+	(EXTRACT loc1 FROM loc2)
+	                 Like (XTR loc1) at loc2.
+	(EMBED loc IN e1 ...)
+	(SURROUND loc WITH e1 ...)
+	                 Like (MBD e1 ...) at loc.  Ex.:
+	                 (EMBED PRINT IN (COND (FLG *)))
 	(MOVE loc1 TO com loc2)
 	                 Moves the expression at loc1 to loc2.  com is
 	                 BEFORE, AFTER, = (replace what is at loc2), or

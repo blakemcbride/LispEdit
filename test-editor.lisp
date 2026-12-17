@@ -1358,6 +1358,29 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-batch-error "!NX at the top level" '(A B) '!NX)
 
 ;;; ============================================================
+;;; 47. EXTRACT and EMBED
+;;; ============================================================
+(format t "~%--- EXTRACT and EMBED ---~%")
+
+(dolist (command '((EXTRACT Y FROM COND) (EXTRACT 2 -1 FROM COND) (EXTRACT Y FROM 2)
+		   (EXTRACT 2 -1 FROM 2)))
+  (test-edits (format nil "~S" command)
+	      '(PRINT (COND ((NULL X) Y) (T Z))) (list command 'OK) '(PRINT Y)))
+(test-edits "EXTRACT does not move" '(A (B (C (D))) E) '((EXTRACT D FROM C) (3 X) OK)
+	    '(A (B (D)) X))
+(test-edits "EMBED without *" '(A (PRINT X) B) '((EMBED PRINT IN SETQ Y) OK)
+	    '(A (SETQ Y (PRINT X)) B))
+(test-edits "EMBED with *" '(A (COND (B C)) D) '((EMBED COND 2 1 IN (OR * (NULL X))) OK)
+	    '(A (COND ((OR B (NULL X)) C)) D))
+(test-edits "SURROUND WITH" '(A (NUMBERP X)) '((SURROUND NUMBERP WITH (AND * (MINUSP X))) OK)
+	    '(A (AND (NUMBERP X) (MINUSP X))))
+(test-edits "EMBED without a location" '(A (B) C) '(2 (EMBED IN PROGN) OK) '(A (PROGN (B)) C))
+(test-edits "/ goes to what was embedded" '(A (G X) B) '((EMBED G IN Q) / (N Z) OK)
+	    '(A (Q (G X) Z) B))
+(test-batch-error "EXTRACT without FROM" '(A (B C)) '(EXTRACT C 2))
+(test-edits "UNDO of EMBED" '(A (G X) B) '((EMBED G IN Q) UNDO OK) '(A (G X) B))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
