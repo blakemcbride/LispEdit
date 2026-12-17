@@ -75,6 +75,19 @@ Positioning the cexpr:
         (MARK atm)       Set atom atm to the current edit position.
 	(/ atm)	         Go to position marked by atom atm
 
+	(LC loc)         Go to the location loc, see below.  If one of its
+	                 commands fails, the search goes on from the place
+	                 that was reached.
+	(LCL loc)        Same, but only search within cexpr.
+
+Locations:
+
+	A location, written loc here, is any number of commands that move to
+	an expression.  Anything in it that is not a command is searched for,
+	as if it were preceded by F.  Ex.: COND 2 3 is the third element of
+	the first clause of the next COND, and (PRINT X) is the next call
+	(PRINT X).  To search for the name of a command, use F.
+
 Patterns for F and R:
 
 	&                Matches any expression.
@@ -114,7 +127,8 @@ Expression editing:
                                           (T * (GO LOP))))
 	                 Without any *, (MBD SETQ Y) is the same as
 	                 (MBD (SETQ Y *)).
-        (XTR e1 ...)     Ex.:  We have (COND ((NULL L) NIL)
+        (XTR loc)        Replace cexpr by the expression at loc inside of it.
+	                 Ex.:  We have (COND ((NULL L) NIL)
                                              (T (PRINT L))
                                and we want (PRINT L)
                                we do

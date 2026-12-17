@@ -638,10 +638,86 @@ their value can't be written to a file:~{ ~S~}"
 		  (TERPRI *QUERY-IO*)
 		  (VALUES S-ORIG 'STOP))))))))
 
+;; Execute the list of commands COMS starting at CHAIN, and return the new
+;; chain.  Signals an error if one of them fails.
+(DEFUN EDGO (COMS CHAIN &OPTIONAL MODE)
+  (MULTIPLE-VALUE-BIND (STATUS NEW MSG)
+      (EDRUN COMS CHAIN MODE)
+    (COND ((NULL STATUS)
+	   NEW)
+	  ((EQ STATUS 'ERROR)
+	   (EDFAIL MSG))
+	  ;; OK, STOP or SAVE
+	  (T (EDFAIL "ILLEGAL COMMAND")))))
+
+;; A location specification is a list of commands.  In it, anything that is
+;; not a command is searched for as if it were preceded by F.
+
+;; Return the chain for the location SPEC.  NIL or (HERE) is the current one.
+(DEFUN EDLOCATE (SPEC CHAIN)
+  (COND ((OR (NULL SPEC)
+	     (AND (NULL (CDR SPEC))
+		  (EDNAMEP (CAR SPEC) "HERE")))
+	 CHAIN)
+	(T (EDGO SPEC CHAIN 'LOCATE))))
+
+;; Same, but if a command fails after others have moved, go on searching from
+;; there.  Stops at a place where the search has already started.
+(DEFUN EDLOCATE-NEXT (SPEC CHAIN)
+  (DO ((SEEN NIL (CONS CHAIN SEEN)))
+      (NIL)
+    (MULTIPLE-VALUE-BIND (STATUS NEW MSG)
+	(EDRUN SPEC CHAIN 'LOCATE)
+      (COND ((NULL STATUS)
+	     (RETURN NEW))
+	    ((NOT (EQ STATUS 'ERROR))
+	     (EDFAIL "ILLEGAL COMMAND"))
+	    ((MEMBER NEW (CONS CHAIN SEEN) :TEST #'EDSAMECHAIN)
+	     (EDFAIL MSG)))
+      (SETQ CHAIN NEW))))
+
+(DEFUN EDSAMECHAIN (C1 C2)
+  (AND (EQL (LENGTH (CAR C1)) (LENGTH (CAR C2)))
+       (EVERY #'EQL (CAR C1) (CAR C2))
+       (EVERY #'EQ (CDR C1) (CDR C2))))
+
+;; Apply the function LOCATE to SPEC and a chain in which the current
+;; expression is the top level, so that it can't be left.
+(DEFUN EDWITHIN (LOCATE SPEC CHAIN)
+  (LET* ((TOP (CAAR CHAIN))
+	 (NEW (FUNCALL LOCATE
+		       SPEC
+		       (CONS (LIST TOP) (LIST NIL)))))
+    ;; / may have gone anywhere
+    (OR (EQ TOP (CAR (LAST (CAR NEW))))
+	(EDFAIL "NOT FOUND"))
+    (CONS (APPEND (BUTLAST (CAR NEW)) (CAR CHAIN))
+	  (APPEND (BUTLAST (CDR NEW)) (CDR CHAIN)))))
+
+;; The current expression of CHAIN, or its first element if it is a tail.
+(DEFUN EDEXPR (CHAIN)
+  (COND ((EDTAILCHAIN CHAIN)
+	 (CAAAR CHAIN))
+	(T (CAAR CHAIN))))
+
+;; Replace the current expression by the one at SPEC inside of it.
+(DEFUN EDEXTRACT (SPEC CHAIN)
+  (LET* ((CHAIN (COND ((EDTAILCHAIN CHAIN)
+		       (EDGO '(1) CHAIN 'BUILTIN))
+		      (T CHAIN)))
+	 (EXPR (EDEXPR (EDWITHIN #'EDLOCATE SPEC CHAIN))))
+    ;; A list becomes the current expression; an atom starts a tail
+    (EDGO (CONS (LIST '= EXPR)
+		(AND (CONSP EXPR)
+		     '(1)))
+	  CHAIN
+	  'BUILTIN)))
+
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
 ;;     NIL      commands that are part of another command
 ;;     BUILTIN  same, but ignore commands defined by the user
+;;     LOCATE   a location: search for anything that is not a command
 ;; Returns a status, the new chain, and an error message.  The status is
 ;;     NIL      all commands were executed
 ;;     ERROR    a command failed.  The chain is the one from before it.
@@ -671,7 +747,7 @@ their value can't be written to a file:~{ ~S~}"
   (PROG (CL CTLS CELLS TEMP X A B L
 	     (BATCH (OR (NOT (EQ MODE 'TOP))
 			(CONSP EDCOM)))
-	     TRAP ERR MSG STATUS NAME OLD-LOG
+	     TRAP ERR MSG STATUS NAME COMMAND OLD-LOG
 	     (NEW CHAIN))
      (FUNCALL SET-HANDLER
 	      #'(LAMBDA (C)
@@ -707,6 +783,7 @@ their value can't be written to a file:~{ ~S~}"
 	  (NULL EDCOM)
 	  (RETURN (VALUES NIL CHAIN)))
      (SETQ L (COM-READ EDCOM))
+     (SETQ COMMAND L)
      (SETQ NAME (COND ((CONSP L) (CAR L))
 		      (T L)))
      (COND ((ATOM L)
@@ -718,7 +795,7 @@ their value can't be written to a file:~{ ~S~}"
      (COND ((INTEGERP X)
 	    (GO NUMCARX))
 	   ((NOT (SYMBOLP X))
-	    (GO ILLG))
+	    (GO UNKNOWN))
 	   (T (CASE (EDCOMNAME X)
 		(R (COND ((NOT (EDSUBST (CADR L)
 					(CAR L) CL))
@@ -735,6 +812,13 @@ their value can't be written to a file:~{ ~S~}"
 				  (SYMBOLP (CAR L)))
 			     (SETF (GET (CAR L) 'EDITCHAIN) (CONS CTLS CELLS)))
 			    (T (GO ILLG))))
+		((LC LCL)
+		 (COND ((NULL L)
+			(GO ILLG)))
+		 (SETQ NEW (COND ((EQ (EDCOMNAME X) 'LC)
+				  (EDLOCATE-NEXT L CHAIN))
+				 (T (EDWITHIN #'EDLOCATE-NEXT L CHAIN))))
+		 (GO SETCHAIN))
 		(/ (COND ((AND (SYMBOLP (CAR L))
 			       (SETQ TEMP
 				     (GET (CAR L) 'EDITCHAIN)))
@@ -752,22 +836,8 @@ their value can't be written to a file:~{ ~S~}"
 						    '* L))
 				    1)
 			      'BUILTIN))
-		;; If cexpr is a tail, extract from its first element
-		(XTR (AND (EDTAILP)
-			  (COND ((CONSP (CAR CL))
-				 (SETQ L (CONS 1 L)))
-				(T (GO ILLG))))
-		     (SUBCOMS (CONS
-			       '(MARK LISPF4-XTR)
-			       (APPEND L
-				       '((LISPF4-XS LISPF4-XTR)
-					 (/ LISPF4-XTR)
-					 (US LISPF4-XTR
-					  (= LISPF4-XTR)))))))
-		;; Internal to XTR: like S but uses the first element of a tail
-		(LISPF4-XS (SETF (GET (CAR L) 'EDITVALUE)
-				 (COND ((EDTAILP) (CAR CL))
-				       (T CL))))
+		(XTR (SETQ NEW (EDEXTRACT L CHAIN))
+		     (GO SETCHAIN))
 		(B (SUBCOMS (LIST 'UP (CONS -1 L)) 'BUILTIN))
 		(A (SUBCOMS (LIST 'UP (CONS 'LISPF4-A L)) 'BUILTIN))
 		;; Internal to A: insert after the first element
@@ -790,7 +860,10 @@ their value can't be written to a file:~{ ~S~}"
 				    (T (REMPROP (CAR L) 'DEEDITA))))))))
 		(OTHERWISE (GO CONT)))))
      (GO NEXT)
-     CONT (COND ((OR (NULL (INTEGERP (CAR L)))
+     CONT
+     (COND ((NOT (MEMBER (EDCOMNAME X) '(LO LI RO RI BO BI)))
+	    (GO UNKNOWN)))
+     (COND ((OR (NULL (INTEGERP (CAR L)))
 		     (< (CAR L) 1))
 		 (GO ILLG)))
      (OR (SETQ TEMP (INTH CL (CAR L)))
@@ -989,8 +1062,13 @@ their value can't be written to a file:~{ ~S~}"
 			 (T (GO ILLG))))
 		(OTHERWISE (COND ((AND (SYMBOLP X) (GET X 'DEEDITA))
 				  (SUBCOMS (EVAL (GET X 'DEEDITA))))
-				 (T (GO ILLG)))))))
+				 (T (GO UNKNOWN)))))))
      (GO NEXT)
+     ;; COMMAND does not exist
+     UNKNOWN
+     (COND ((EQ MODE 'LOCATE)
+	    (SUBCOMS (LIST 'F COMMAND) 'BUILTIN)))
+     (GO ILLG)
      LISPERR
      ;; Ignore the rest of a line that could not be read
      (AND (EQ TRAP 'READ)

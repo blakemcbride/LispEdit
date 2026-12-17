@@ -921,6 +921,41 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "UNDO of R with $" '(FOO1 (FOO2)) '((R FOO$ FIE$) UNDO OK) '(FOO1 (FOO2)))
 
 ;;; ============================================================
+;;; 35. Locations
+;;; ============================================================
+(format t "~%--- Locations ---~%")
+
+(test-edits "LC"
+	    '(Z (COND (A B)) (COND (C D E))) '((LC COND 2 1) (= X) OK)
+	    '(Z (COND (X B)) (COND (C D E))))
+(test-edits "LC goes on if a command fails"
+	    '(Z (COND (A B)) (COND (C D E))) '((LC COND 2 3) (= X) OK)
+	    '(Z (COND (A B)) (COND (C D X))))
+(test-batch-error "LC fails" '(Z (COND (A B)) (COND (C D E))) '(LC COND 2 4))
+(test-batch-error "LC with a command that always fails" '(Z (COND (A B))) '(LC COND 0 99))
+(test-edits "LC with a list to search for"
+	    '(Z (PRINT Y) (PRINT X)) '((LC (PRINT X)) (1 Q) OK) '(Z (PRINT Y) (Q X)))
+(test-edits "LC with a string" '(Z (PRINT "a")) '((LC "a") (1 X) OK) '(Z (PRINT X)))
+(test-batch-error "LC without a location" '(A B) '(LC))
+(test-edits "LC can leave cexpr" '(Z (A) (B C)) '(2 (LC C) (1 X) OK) '(Z (A) (B X)))
+(test-batch-error "LCL can't leave cexpr" '(Z (A) (B C)) 2 '(LCL C))
+(test-edits "LCL" '(Z (A (C D)) (C E)) '(2 (LCL C 2) (= X) OK) '(Z (A (C X)) (C E)))
+(test-edits "Moving up after LCL"
+	    '(Z (A (C D)) E) '(2 (LCL C) 0 0 (1 X) OK) '(X (A (C D)) E))
+(test-batch-error "Unknown commands are only searched for in a location"
+		  '(A B) 'B)
+(test-edits "XTR with an atom as location"
+	    '(Z (COND ((NULL L) NIL) (T (PRINT L)))) '(2 (XTR PRINT) OK) '(Z (PRINT L)))
+(test-edits "XTR with a list as location"
+	    '(Z (COND ((NULL L) NIL) (T (PRINT L)))) '(2 (XTR (PRINT L)) OK) '(Z (PRINT L)))
+(test-edits "XTR of a list makes it current"
+	    '(Z (COND (T (PRINT L)))) '(2 (XTR 2 2) (1 Q) OK) '(Z (Q L)))
+(test-edits "XTR of an atom makes it the first of a tail"
+	    '(Z (COND (X Y)) W) '(2 (XTR Y) (2 Q) OK) '(Z Y Q))
+(test-batch-error "XTR does not look outside of cexpr" '(Z (A) (PRINT L)) 2 '(XTR PRINT))
+(test-edits "XTR of NIL" '(Z (A NIL)) '(2 (XTR 2) OK) '(Z NIL))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
