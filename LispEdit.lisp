@@ -1258,5 +1258,5 @@ their value can't be written to a file:~{ ~S~}"
      (GO SETCHAIN)))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
-#+:clisp (defmacro save-image (file) `(saveinitmem ,file))
+#+:clisp (defmacro save-image (file) `(ext:saveinitmem ,file))
 #+:ccl (defmacro save-image (file) `(ccl:save-application ,file))
