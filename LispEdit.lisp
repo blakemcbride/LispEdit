@@ -282,21 +282,21 @@
   (RPLACA X A)
   (RPLACD X B))
 
-;; Replace OLD by NEW throughout the list S, destructively.  NIL only
+;; Replace OLD by copies of NEW throughout the list S, destructively.  NIL only
 ;; matches an element, not the end of a list.  Returns true if OLD was found.
 (DEFUN EDSUBST (NEW OLD S)
   (DO ((S S (CDR S))
        (FOUND NIL))
       ((NLISTP S) FOUND)
     (COND ((EQUAL OLD (CAR S))
-	   (RPLACA S NEW)
+	   (RPLACA S (COPY-TREE NEW))
 	   (SETQ FOUND T))
 	  ((EDSUBST NEW OLD (CAR S))
 	   (SETQ FOUND T)))
     (COND ((AND (CDR S)
 		(NLISTP (CDR S))
 		(EQUAL OLD (CDR S)))
-	   (RPLACD S NEW)
+	   (RPLACD S (COPY-TREE NEW))
 	   (RETURN T)))))
 
 ;; EDSPLICE-OUT removes the cons cell CELL from the list PARENT.
@@ -372,7 +372,9 @@
      (COND ((ATOM L)
 	    (GO ATOML)))
      (SETQ X (CAR L))
-     (SETQ L (CDR L))
+     ;; The arguments may become part of S, so never use the originals:
+     ;; they may be used again, or occur more than once (see MBD)
+     (SETQ L (COPY-TREE (CDR L)))
      (COND ((INTEGERP X)
 	    (GO NUMCARX))
 	   ((NOT (SYMBOLP X))

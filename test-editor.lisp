@@ -445,8 +445,7 @@
 	    '(A X (B) X) '(3 F X (1 Z) OK) '(A X (B) Z))
 (test-edits "F twice finds the second occurrence"
 	    '(A X (B X) C) '(F X F X (= Z) OK) '(A X (B Z) C))
-;; R inserts the same object twice
-(test-edits "Delete second of two EQ sublists"
+(test-edits "Delete second of two equal sublists"
 	    '(X B X C) '((R X (P)) 3 (1) OK) '((P) B C))
 
 ;; NIL elements
@@ -649,6 +648,29 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "R replaces a string" '(A ("s") C) '((R "s" "t") OK) '(A ("t") C))
 (test-batch-error "R without any occurrence" '(A B C) '(1 X) '(R Q Z))
 (test-batch-error "R does not match cexpr itself" '(A (B) C) 2 '(R (B) Z))
+
+;;; ============================================================
+;;; 27. Command arguments are copied
+;;; ============================================================
+(format t "~%--- Copying ---~%")
+
+(test-edits "ESET command used twice"
+	    '(A) '((ESET ADD1 (N Z)) ADD1 ADD1 OK) '(A Z Z))
+(test-edits "ESET command used in two places"
+	    '((A) (B)) '((ESET ADD1 (N Z)) 1 ADD1 0 2 ADD1 (2 Y) OK)
+	    '((A Z) (B Y)))
+(test-edits "ESET command that inserts, used in two places"
+	    '((A) (B)) '((ESET INS (-1 Z)) 1 INS 0 2 INS (2 Y) OK)
+	    '((Z A) (Z Y)))
+(test-edits "MBD with two *"
+	    '(A (P X)) '(2 (MBD (COND (Q *) (R *))) 2 2 (2 Y) OK)
+	    '(A (COND (Q (P Y)) (R (P X)))))
+(test-edits "R makes separate copies"
+	    '(X X) '((R X (F 1)) 1 (2 9) OK) '((F 9) (F 1)))
+(let ((command (list 'N 'D (list 'E))))
+  (edits '(A B C) command command 5 '(1 X))
+  (test-equal "The caller's commands are not modified"
+	      '(N D (E)) command))
 
 ;;; ============================================================
 ;;; Summary
