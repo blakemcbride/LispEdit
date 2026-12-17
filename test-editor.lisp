@@ -1392,6 +1392,15 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	       (output-of #'(lambda () (edits '(A (B (C (D (E F G))))) 'PP))))))
 
 ;;; ============================================================
+;;; 49. Edit sessions
+;;; ============================================================
+(format t "~%--- Edit sessions ---~%")
+
+(edits '(A (B) C) 2 'P '!)
+(test-equal "Nothing is left of an edit session" '(NIL NIL)
+	    (list *edunfind* *edprinted*))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

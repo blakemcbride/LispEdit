@@ -556,6 +556,12 @@ their value can't be written to a file:~{ ~S~}"
 ;; where chain is the edit chain from before the command.
 (DEFVAR *EDUNDO* NIL)
 
+;; The place that / goes back to: the chain before the last big jump.
+(DEFVAR *EDUNFIND* NIL)
+
+;; The chains at the last two different places where something was printed
+(DEFVAR *EDPRINTED* NIL)
+
 (DEFUN EDSMASH (X A B)
   (SETQ *EDLOG* (CONS (CONS X (CONS (CAR X) (CDR X)))
 		      *EDLOG*))
@@ -720,12 +726,6 @@ their value can't be written to a file:~{ ~S~}"
 	   (EDFAIL MSG))
 	  ;; OK, STOP or SAVE
 	  (T (EDFAIL "ILLEGAL COMMAND")))))
-
-;; The place that / goes back to: the chain before the last big jump.
-(DEFVAR *EDUNFIND* NIL)
-
-;; The chains at the last two different places where something was printed
-(DEFVAR *EDPRINTED* NIL)
 
 ;; The search for PAT has found CHAIN, or NIL.  Return the new chain.
 (DEFUN EDFOUND (PAT CHAIN)
