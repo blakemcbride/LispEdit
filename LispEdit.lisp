@@ -311,6 +311,8 @@
      (SETQ L (CDR L))
      (COND ((INTEGERP X)
 	    (GO NUMCARX))
+	   ((NOT (SYMBOLP X))
+	    (GO ILLG))
 	   ((GET X 'DEEDITL)
 	    (SETQ EDCOM
 		  (APPEND
@@ -324,13 +326,17 @@
 		(N (COND ((NLISTP CL)
 			  (GO EMPTY)))
 		   (NCONC CL L))
-		(US (COND ((SETQ TEMP
-				 (COPY-TREE (GET (CAR L) 'EDITVALUE)))
+		(US (COND ((AND (SYMBOLP (CAR L))
+				(SETQ TEMP
+				      (COPY-TREE (GET (CAR L) 'EDITVALUE))))
 			   (SETQ EDCOM
 				 (APPEND (SUBST TEMP (CAR L) (CDR L))
 					 EDCOM)))
 			  (T (GO ILLG))))
-		(MARK (SETF (GET (CAR L) 'EDITCHAIN) (CONS CTLS CELLS)))
+		(MARK (COND ((AND (CAR L)
+				  (SYMBOLP (CAR L)))
+			     (SETF (GET (CAR L) 'EDITCHAIN) (CONS CTLS CELLS)))
+			    (T (GO ILLG))))
 		(/ (COND ((AND (SYMBOLP (CAR L))
 			       (SETQ TEMP
 				     (GET (CAR L) 'EDITCHAIN)))

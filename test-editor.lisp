@@ -581,6 +581,13 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-batch-error "(BI n m) past the end" '(A B C D) '(BI 2 9))
 (test-batch-error "(BI n x) not a number" '(A B C D) '(BI 2 X))
 
+(test-batch-error "A list as a command name" '(A B C) '((A B) C))
+(test-batch-error "A string as a command name" '(A B C) '("x" C))
+(test-batch-error "A string as a command" '(A B C) "x")
+(test-batch-error "MARK with a number" '(A B C) '(MARK 3))
+(test-batch-error "MARK without a name" '(A B C) '(MARK))
+(test-batch-error "US with a number" '(A B C) '(US 3 (1 3)))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================
