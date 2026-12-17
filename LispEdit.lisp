@@ -120,6 +120,10 @@
      (SETQ EDCOM NIL)
      (GO NEXT)))
 
+;; True if the current expression is a tail of the next higher expression.
+(DEFMACRO EDTAILP ()
+  '(TAILP CL (CADR CTLS)))
+
 (DEFMACRO EDITF (FN &REST L)
   `(PROG ((ESF (GET ',FN 'EDIT-SAVE))
 	  (VF (GET ',FN 'FNCELL))
@@ -288,18 +292,29 @@
 			 (CONS 'UP
 			       (CONS (CONS 1 L) EDCOM))))
 		(MBD (SETQ EDCOM
-			   (CONS (CONS '= (SUBST (COPY-TREE CL) '* L))
+			   (CONS (CONS '= (SUBST (COPY-TREE (COND ((EDTAILP) (CAR CL))
+								    (T CL)))
+						 '* L))
 				 (CONS 1 EDCOM))))
-		(XTR (SETQ EDCOM
+		;; If cexpr is a tail, extract from its first element
+		(XTR (AND (EDTAILP)
+			  (COND ((CONSP (CAR CL))
+				 (SETQ L (CONS 1 L)))
+				(T (GO ILLG))))
+		     (SETQ EDCOM
 			   (APPEND
 			    (CONS
 			     '(MARK LISPF4-XTR)
 			     (APPEND L
-				     '(S LISPF4-XTR
+				     '((LISPF4-XS LISPF4-XTR)
 				       (/ LISPF4-XTR)
 				       (US LISPF4-XTR
 					(= LISPF4-XTR)))))
 			    EDCOM)))
+		;; Internal to XTR: like S but uses the first element of a tail
+		(LISPF4-XS (SETF (GET (CAR L) 'EDITVALUE)
+				 (COND ((EDTAILP) (CAR CL))
+				       (T CL))))
 		(B (SETQ EDCOM
 			 (APPEND
 			  (LIST 'UP (CONS -1 L))
@@ -421,9 +436,8 @@
 		(SAVE (RETURN (VALUES S 'SAVE)))
 		(UP (COND ((NULL (CDR CTLS))
 			   (GO TOP))
-			  ((TAILP CL (CADR CTLS))
-			   (SETQ CTLS (CDR CTLS))
-			   (SETQ CL (CAR CTLS)))
+			  ;; No effect if cexpr is already a tail
+			  ((EDTAILP))
 			  (T (SETQ CTLS (CDR CTLS))
 			     (SETQ CL
 				   (MEMBER CL (CAR CTLS)))

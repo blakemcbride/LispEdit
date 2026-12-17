@@ -46,7 +46,8 @@ Positioning the cexpr:
         NX               next expression
 	                 (descend to the next element one level above)
         UP               Ascend one level but only display elements to the
-	                 right of the original cexpr.
+	                 right of the original cexpr.  No effect if cexpr is
+	                 already such a tail.
         F expr           searches the first occurrence of expr
                          in the cexpr regardless of level
 

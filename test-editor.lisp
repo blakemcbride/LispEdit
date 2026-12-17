@@ -411,6 +411,30 @@
     (test-equal "STOP returns original structure" t (equal orig val))))
 
 ;;; ============================================================
+;;; 21. Position tracking: tails, repeated elements, NIL elements, marks
+;;; ============================================================
+(format t "~%--- Position tracking ---~%")
+
+;; UP has no effect on a tail (Interlisp manual 9.10)
+(test-edits "UP twice is the same as UP once"
+	    '(A B C D) '(3 UP UP (1 X) OK) '(A B X D))
+(test-edits "(= x) after F atom" '(A B C D) '(F C (= X) OK) '(A B X D))
+(test-edits "(B x) after F atom" '(A B C D) '(F C (B X) OK) '(A B X C D))
+(test-edits "(A x) after F atom" '(A B C D) '(F C (A X) OK) '(A B C X D))
+(test-edits "(=) after F atom" '(A B C D) '(F C (=) OK) '(A B D))
+(test-edits "(=) after F of last atom" '(A B C) '(F C (=) OK) '(A B))
+(test-edits "MBD on a tail uses its first element"
+	    '(A B C D) '(F C (MBD (Q *)) OK) '(A B (Q C) D))
+(test-edits "MBD leaves the new expression current"
+	    '(A B C D) '(F C (MBD (Q *)) (1 R) OK) '(A B (R C) D))
+(test-edits "XTR ending on a tail uses its first element"
+	    '(Z (COND (N Y W)) E) '(2 (XTR F Y) OK) '(Z Y E))
+(test-edits "XTR starting on a tail works on its first element"
+	    '(A (P (Q R) S) T) '(2 UP (XTR 2) OK) '(A (Q R) T))
+(test-edits "0 from a tail goes to the whole expression"
+	    '(A B C D) '(F C 0 (1 X) OK) '(X B C D))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
