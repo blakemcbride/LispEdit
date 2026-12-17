@@ -441,10 +441,9 @@ Utility functions:
 	                 written with their current value.
 
 	                 A warning lists functions, macros and values that
-	                 could not be saved.  Comments, and other forms in a
-	                 file that was loaded, such as calls of functions or
-	                 of your own defining macros, are lost without a
-	                 warning.
+	                 could not be saved.  Other forms in a file that was
+	                 loaded, such as calls of functions or of your own
+	                 defining macros, are lost without a warning.
 
 	(DELDEF name)    Forget the definitions of name, so that MAKEFILE
 	                 does not write them.  Functions and variables are
@@ -454,6 +453,32 @@ Utility functions:
 	(SAVE-IMAGE fname)
 	                 Save the current Lisp image to a file.
 	                 Supported on SBCL, CLISP, and CCL.
+
+Comments:
+
+	LOAD keeps the comments of a file.  Inside a definition they are
+	lists, which the editor treats like any others:
+
+	(* "text")       A comment at the end of a line.  It comes after
+	                 what it is about.
+	(** "text")      A comment on lines of its own.
+
+	To add one, insert such a list, e.g. (A (* "text")).  They count as
+	elements, so numbers like 3 or (3 e1) must include them.  They are
+	removed from what is evaluated.  MAKEFILE writes them with ; and ;;
+	but chooses the indentation itself.
+
+	Comments before a definition, and behind it on the same line, are
+	kept with it, but the editor does not show them.
+
+	A comment where no list element can be, such as after a ' or in a
+	vector, is put before the definition.  LOAD prints a warning then.
+	The same happens to all comments of a definition with data that
+	looks like (* "text"), and in CCL to those in backquoted expressions.
+
+	Comments typed after ; at the terminal are lost, because Lisp skips
+	them.  Type (* "text") instead, in a DEFUN, or in any other
+	definition after USE-LISPEDIT.
 
 Notes on Common Lisp adaptation:
 

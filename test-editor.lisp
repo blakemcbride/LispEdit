@@ -2126,6 +2126,85 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (delete-file *record-file*)
 
 ;;; ============================================================
+;;; 63. Comments
+;;; ============================================================
+(format t "~%--- Comments ---~%")
+
+(write-record-file "
+;;; The header
+
+(defpackage \"LISPEDIT-TEST-REC\" (:use \"COMMON-LISP\"))
+(in-package \"LISPEDIT-TEST-REC\")
+
+;; Above F
+(defun f (x) ; the number
+  \"Doc; not a comment\"
+  ;; First line
+  ;; second line
+  (let ((y 1) ; one
+        (z 2)) #| two |#
+    (cond ((null x) nil)
+          ;; the usual case
+          (t (+ x y z)))
+    ;; last
+    ))
+(defvar *v* '(a ; in data
+              b)) ; behind V
+(defvar *odd* '; between
+  foo)
+(defvar *looks* '((* \"data\") 5))
+(defvar *circ* '#1=(a ; round
+                    . #1#))
+(defun g (x) (char= x #\\;))
+(progn
+  ;; inside progn
+  (defun h () #.(+ 1 1)))
+;; The end
+")
+(let ((moved nil) text)
+  (handler-bind ((warning #'(lambda (c)
+			      (setq moved (princ-to-string c))
+			      (muffle-warning c))))
+    (load *record-file*))
+  (test-equal "Moved comments are reported" '(t nil)
+	      (list (in-order moved "between") (and (search "usual" moved) t)))
+  (test-equal "Comments are part of the source"
+	      '(lambda (x) (* "the number") "Doc; not a comment"
+		(** "First line
+second line"))
+	      (sublis (list (cons (in-record "'x") 'x))
+		      (subseq (get (in-record "'f") 'fncell) 0 5)))
+  (test-equal "But not of the code" '(4 nil (:a :b) ((* "data") 5) t 2)
+	      (in-record "(list (f 1) (f nil) (sublis '((a . :a) (b . :b)) *v*) *looks*
+                                (eq *circ* (cdr *circ*)) (h))"))
+  (setq text (saved-text))
+  (test-equal "Comments are saved" t
+	      (in-order text ";;; The header" ";; Above F" "(DEFUN F (X)" "; the number"
+			"not a comment" ";; First line" ";; second line" "(Y 1)" "; one"
+			"(Z 2)" "; two" "NIL)" ";; the usual case" "(T " ";; last" "))"
+			"; in data" "B))" "; behind V" ";; between" "*ODD*"
+			"*LOOKS*" "(* \"data\")" ";; inside progn" "DEFUN H" ";; The end"))
+  (forget-record)
+  (handler-bind ((warning #'muffle-warning))
+    (load *record-file*))
+  (test-equal "They can be loaded again" 4 (in-record "(f 1)"))
+  (test-equal "And saved as the same text" t (equal text (saved-text))))
+(test-equal "FINDCALLERS ignores comments" nil
+	    (findcallers "the$" "LISPEDIT-TEST-REC"))
+(in-record "(lispedit:editf f '(3 (* \"changed\")) 'lispedit::ok)")
+(test-equal "Editing comments" t
+	    (in-order (saved-text) ";; Above F" "(DEFUN F (X)" "; changed" "not a comment"))
+(test-equal "The function still works" 4 (in-record "(f 1)"))
+(in-record "(lispedit:editv *v* '(1 (* \"value\")) 'lispedit::ok)")
+(test-equal "A value that looks like a comment stays a value" t
+	    (in-order (saved-text) "(DEFVAR *V*" "((* \"value\") B)"))
+(in-record "(lispedit:defun typed (x) (* \"by hand\") (list x))")
+(test-equal "A comment typed at the terminal" '((1) t)
+	    (list (in-record "(typed 1)")
+		  (in-order (saved-text) "TYPED (X)" "; by hand" "(LIST X)")))
+(delete-file *record-file*)
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

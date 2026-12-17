@@ -52,7 +52,9 @@
 				  (SHADOW 'LOAD)
 				  (SETF (GET 'DEFMACRO 'FNCELL)
 				   '(MACRO (&REST ARGS)
-				     `(PROGN (COMMON-LISP:DEFMACRO ,(CAR ARGS) ,(CADR ARGS) ,@(CDDR ARGS))
+				     `(PROGN (COMMON-LISP:DEFMACRO ,@(COND ((FBOUNDP 'CODE-OF)
+									    (FUNCALL (SYMBOL-FUNCTION 'CODE-OF) ARGS))
+									   (T ARGS)))
 					     (SETF (GET ',(CAR ARGS) 'FNCELL) '(MACRO ,@(CDR ARGS)))
 					     ;; Not defined yet while this file is loaded
 					     (AND (FBOUNDP 'RECORD-DEFINITION)
@@ -69,9 +71,10 @@
 ;; under SETF-FNCELL, and the edit saved by EDITF under SETF-EDIT-SAVE.
 (DEFMACRO DEFUN (&REST ARGS)
   `(PROGN
-     (COMMON-LISP:DEFUN ,(CAR ARGS)
-	 ,(CADR ARGS)
-       ,@(CDDR ARGS))
+     ;; Without comments
+     (COMMON-LISP:DEFUN ,@(COND ((FBOUNDP 'CODE-OF)
+				 (FUNCALL (SYMBOL-FUNCTION 'CODE-OF) ARGS))
+				(T ARGS)))
      (SETF ,(COND ((CONSP (CAR ARGS))
 		   `(GET ',(CADAR ARGS) 'SETF-FNCELL))
 		  (T `(GET ',(CAR ARGS) 'FNCELL)))
@@ -80,6 +83,10 @@
      (AND (FBOUNDP 'RECORD-DEFINITION)
 	  (FUNCALL 'RECORD-DEFINITION '(DEFUN ,@ARGS)))
      ',(CAR ARGS)))
+
+;; NIL while something is processed whose source has lists that only look like
+;; comments.  See COMMENTP.
+(DEFVAR *COMMENTS* T)
 
 (DEFUN IS-FUNCTION (SYMBOL)
    (AND (FBOUNDP SYMBOL)
@@ -216,7 +223,8 @@
 ;; These are used before they are defined; some call each other.  Without this
 ;; some Lisps print a warning for each use.
 (DECLAIM (FTYPE FUNCTION
-		EDCOPY EDITS EDRUN EDRUN1 EDITL1 EDLEAVE EDLOCATE-NEXT EDNTH EDSAMECHAIN))
+		CODE-OF EDCOPY EDITS EDRUN EDRUN1 EDITL1 EDLEAVE EDLOCATE-NEXT EDNTH EDSAMECHAIN
+		LITERALP))
 
 ;; How deeply commands are nested.  0 outside of the editor.
 (DEFVAR *EDDEPTH* 0)
@@ -398,6 +406,7 @@
   (MULTIPLE-VALUE-BIND (SYM FNCELL EDIT-SAVE)
       (FUNCTION-PLACE FN)
     (PROG ((VF (GET SYM FNCELL))
+	   (*COMMENTS* (NOT (LITERALP 'FUNCTION FN)))
 	   RESULT EXIT-TYPE STATE)
        (COND ((NULL VF)
 	      (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
@@ -2172,7 +2181,7 @@
 (DEFUN FUNCTION-SOURCE (FN)
   (MULTIPLE-VALUE-BIND (SYM FNCELL)
       (FUNCTION-PLACE FN)
-    (EDIN (GET SYM FNCELL))))
+    (EDIN (CODE-OF (GET SYM FNCELL)))))
 
 ;; True if an element of X at any depth, or an atom after a dot, matches PAT
 (DEFUN EDCONTAINS (PAT X)
@@ -2215,6 +2224,407 @@
 	    (OR COMS
 		`((LPQ (F ,(ANY-OF ATOMS) N) P TTY)))))
 
+;;; Comments.  In the source that is kept, a comment is a list: (* "text") for
+;;; one at the end of a line, after what it is about, and (** "text") for one on
+;;; lines of its own.  LOAD makes these, and they are removed from what is
+;;; evaluated.
+
+(DEFUN COMMENTP (X)
+  (AND (CONSP X)
+       (MEMBER (CAR X) '(* **))
+       (CONSP (CDR X))
+       (STRINGP (CADR X))
+       (NULL (CDDR X))))
+
+;; Call FUNCTION with each list in X, once, and with each comma.  It may be
+;; circular.
+(DEFUN MAP-CELLS (FUNCTION X)
+  (LET ((SEEN (MAKE-HASH-TABLE :TEST 'EQ)))
+    (LABELS ((WALK (X)
+	       (LOOP
+		 (SETQ X (OR (COMMA-TO-LIST X) X))
+		 (AND (OR (NLISTP X)
+			  (GETHASH X SEEN))
+		      (RETURN))
+		 (SETF (GETHASH X SEEN) T)
+		 (FUNCALL FUNCTION X)
+		 (WALK (CAR X))
+		 (SETQ X (CDR X)))))
+      (WALK X))))
+
+(DEFUN HAS-COMMENTS (X)
+  (MAP-CELLS #'(LAMBDA (X)
+		 (AND (COMMENTP (CAR X))
+		      (RETURN-FROM HAS-COMMENTS T)))
+	     X)
+  NIL)
+
+;; True if X contains itself
+(DEFUN CIRCULARP (X)
+  (LET ((STATE (MAKE-HASH-TABLE :TEST 'EQ)))
+    (LABELS ((WALK (X)
+	       (LET ((CELLS NIL))
+		 (LOOP
+		   (SETQ X (OR (COMMA-TO-LIST X) X))
+		   (COND ((OR (NLISTP X)
+			      (EQ (GETHASH X STATE) 'DONE))
+			  (RETURN))
+			 ((GETHASH X STATE)
+			  (RETURN-FROM CIRCULARP T)))
+		   (SETF (GETHASH X STATE) 'ACTIVE)
+		   (PUSH X CELLS)
+		   (WALK (CAR X))
+		   (SETQ X (CDR X)))
+		 (DOLIST (C CELLS)
+		   (SETF (GETHASH C STATE) 'DONE)))))
+      (WALK X)
+      NIL)))
+
+;; Copy X with each comment replaced by the elements of the list that FUNCTION
+;; returns for it.  Returns X itself if there are none.
+(DEFUN REPLACE-COMMENTS (FUNCTION X)
+  (LET ((COPIES (MAKE-HASH-TABLE :TEST 'EQ)))
+    (LABELS ((COPY (X)
+	       (LET ((COMMA (COMMA-TO-LIST X)))
+		 (COND (COMMA
+			(LIST-TO-COMMA (LIST (CAR COMMA) (COPY (CADR COMMA)))))
+		       ((NLISTP X) X)
+		       ((GETHASH X COPIES))
+		       (T (COPY-LIST-CELLS X)))))
+	     (COPY-LIST-CELLS (X)
+	       (LET* ((HEAD (LIST NIL))
+		      (LAST HEAD)
+		      ;; What is quoted can't be a comment
+		      (QUOTED (AND (EQ (CAR X) 'QUOTE)
+				   (CONSP (CDR X))
+				   (NULL (CDDR X)))))
+		 (FLET ((ADD (E)
+			  (RPLACD LAST (LIST E))
+			  (SETQ LAST (CDR LAST))))
+		   (LOOP
+		     (COND ((NLISTP X)
+			    (RPLACD LAST (COPY X))
+			    (RETURN))
+			   ((GETHASH X COPIES)
+			    (RPLACD LAST (GETHASH X COPIES))
+			    (RETURN))
+			   ((AND (COMMENTP (CAR X))
+				 (NOT QUOTED))
+			    (MAPC #'ADD (FUNCALL FUNCTION (CAR X))))
+			   (T (ADD NIL)
+			      (SETF (GETHASH X COPIES) LAST)
+			      (RPLACA LAST (COPY (CAR X)))))
+		     (SETQ X (CDR X))))
+		 (CDR HEAD))))
+      (COND ((HAS-COMMENTS X) (COPY X))
+	    (T X)))))
+
+;; What to evaluate for the source X
+(DEFUN CODE-OF (X)
+  (COND (*COMMENTS* (REPLACE-COMMENTS #'(LAMBDA (C) (PROGN C NIL)) X))
+	(T X)))
+
+;; True if A and B, which were read from the same text, are the same
+(DEFUN SAME-CODE (A B)
+  (LET ((SEEN (MAKE-HASH-TABLE :TEST 'EQ)))
+    (LABELS ((SAME (A B)
+	       (LOOP
+		 (SETQ A (OR (COMMA-TO-LIST A) A))
+		 (SETQ B (OR (COMMA-TO-LIST B) B))
+		 (COND ((OR (NLISTP A) (NLISTP B))
+			(RETURN (SAME-ATOM A B)))
+		       ((EQ B (GETHASH A SEEN))
+			(RETURN T)))
+		 (SETF (GETHASH A SEEN) B)
+		 (OR (SAME (CAR A) (CAR B))
+		     (RETURN NIL))
+		 (SETQ A (CDR A))
+		 (SETQ B (CDR B))))
+	     (SAME-ATOM (A B)
+	       (COND ((EQUAL A B) T)
+		     ((OR (CONSP A) (CONSP B)) NIL)
+		     ((AND (SYMBOLP A) (SYMBOLP B))
+		      (AND (NULL (SYMBOL-PACKAGE A))
+			   (NULL (SYMBOL-PACKAGE B))
+			   (STRING= A B)))
+		     ((OR (STRINGP A) (NUMBERP A) (CHARACTERP A)) NIL)
+		     ((AND (SIMPLE-VECTOR-P A) (SIMPLE-VECTOR-P B))
+		      (AND (EQL (LENGTH A) (LENGTH B))
+			   (EVERY #'SAME A B)))
+		     (T (AND (EQUAL (TYPE-OF A) (TYPE-OF B))
+			     (EQUALP A B))))))
+      (SAME A B))))
+
+;;; Reading them
+
+(DEFUN BLANKP (C)
+  (MEMBER C '(#\Space #\Tab #\Return #\Page)))
+
+(DEFUN WHITEP (C)
+  (OR (BLANKP C)
+      (EQL C #\Newline)))
+
+(DEFUN LINE-END (TEXT I)
+  (OR (POSITION #\Newline TEXT :START I)
+      (LENGTH TEXT)))
+
+;; The column of the position I
+(DEFUN COLUMN-AT (TEXT I)
+  (LET ((COL 0))
+    (DO ((J (LET ((N (POSITION #\Newline TEXT :END I :FROM-END T)))
+	      (COND (N (1+ N))
+		    (T 0)))
+	    (1+ J)))
+	((>= J I) COL)
+      (SETQ COL (COND ((EQL (CHAR TEXT J) #\Tab) (* 8 (1+ (FLOOR COL 8))))
+		      (T (1+ COL)))))))
+
+;; True if there is nothing before the position I on its line
+(DEFUN LINE-START-P (TEXT I)
+  (LET ((P (POSITION-IF-NOT #'BLANKP TEXT :END I :FROM-END T)))
+    (AND P
+	 (EQL (CHAR TEXT P) #\Newline))))
+
+;; The position after the #| comment that starts at I, or NIL if it has no end
+(DEFUN BLOCK-END (TEXT I)
+  (LET ((DEPTH 0))
+    (LOOP
+      (LET ((PAIR (AND (< (1+ I) (LENGTH TEXT))
+		       (SUBSEQ TEXT I (+ I 2)))))
+	(COND ((NULL PAIR) (RETURN NIL))
+	      ((STRING= PAIR "#|")
+	       (INCF DEPTH)
+	       (INCF I 2))
+	      ((STRING= PAIR "|#")
+	       (DECF DEPTH)
+	       (INCF I 2)
+	       (AND (EQL DEPTH 0)
+		    (RETURN I)))
+	      (T (INCF I)))))))
+
+;; FORMAT would put some text on a line of its own in CLISP
+(DEFUN JOIN-TEXT (&REST PARTS)
+  (APPLY #'CONCATENATE 'STRING PARTS))
+
+(DEFUN JOIN-LINES (LINES)
+  (FORMAT NIL (FORMATTER "~{~A~^~%~}") LINES))
+
+(DEFUN SPLIT-LINES (TEXT)
+  (LET ((LINES NIL)
+	(I 0))
+    (LOOP
+      (LET ((E (LINE-END TEXT I)))
+	(PUSH (STRING-RIGHT-TRIM '(#\Space #\Tab #\Return) (SUBSEQ TEXT I E)) LINES)
+	(AND (EQL E (LENGTH TEXT))
+	     (RETURN (NREVERSE LINES)))
+	(SETQ I (1+ E))))))
+
+;; Return the list for the comment in TEXT at I, and its end.  Lines that start
+;; with ; in the same column are one comment.
+(DEFUN PARSE-COMMENT (TEXT I)
+  (LET ((KIND (COND ((LINE-START-P TEXT I) '**)
+		    (T '*))))
+    (COND ((EQL (CHAR TEXT I) #\;)
+	   (LET ((COL (COLUMN-AT TEXT I))
+		 (LINES NIL))
+	     (LOOP
+	       (LET* ((E (LINE-END TEXT I))
+		      (N (OR (POSITION-IF-NOT #'(LAMBDA (C) (EQL C #\;)) TEXT
+					    :START I :END E) E))
+		      (N (COND ((AND (< N E) (EQL (CHAR TEXT N) #\Space)) (1+ N))
+			       (T N)))
+		      (NEXT (POSITION-IF-NOT #'BLANKP TEXT
+					     :START (MIN (1+ E) (LENGTH TEXT)))))
+		 (PUSH (STRING-RIGHT-TRIM '(#\Space #\Tab #\Return) (SUBSEQ TEXT N E))
+		       LINES)
+		 (OR (AND NEXT
+			  (EQL (CHAR TEXT NEXT) #\;)
+			  (EQL COL (COLUMN-AT TEXT NEXT)))
+		     (RETURN (VALUES (LIST KIND (JOIN-LINES (NREVERSE LINES))) E)))
+		 (SETQ I NEXT)))))
+	  (T (LET ((E (OR (BLOCK-END TEXT I)
+			  (ERROR "End of file in a comment"))))
+	       (VALUES (LIST KIND
+			     (JOIN-LINES
+			      (SPLIT-LINES
+			       (STRING-TRIM '(#\Space #\Tab #\Return #\Newline)
+					    (SUBSEQ TEXT (+ I 2) (- E 2))))))
+		       E))))))
+
+;; True if ; and #| have their usual meaning
+(DEFUN USUAL-COMMENTS-P ()
+  (LET ((STANDARD (COPY-READTABLE NIL)))
+    (AND (EQ (GET-MACRO-CHARACTER #\;)
+	     (GET-MACRO-CHARACTER #\; STANDARD))
+	 (EQ (GET-DISPATCH-MACRO-CHARACTER #\# #\|)
+	     (GET-DISPATCH-MACRO-CHARACTER #\# #\| STANDARD)))))
+
+;; Read the form in TEXT.  If KEEP is true its comments are in it as lists.
+;; The second value is a list of the comments that are not.
+(DEFUN READ-WITH-COMMENTS (TEXT KEEP)
+  (LET ((*READTABLE* (COPY-READTABLE))
+	(REST NIL)
+	(TEMPLATE NIL))
+    (LABELS ((COMMENT (S I)
+	       (MULTIPLE-VALUE-BIND (COMMENT E)
+		   (PARSE-COMMENT TEXT I)
+		 (DOTIMES (N (- E (FILE-POSITION S)))
+		   (READ-CHAR S))
+		 (COND (*READ-SUPPRESS* (VALUES))
+		       ((AND KEEP (NOT TEMPLATE)) COMMENT)
+		       (T (PUSH COMMENT REST)
+			  (VALUES)))))
+	     ;; CCL reads a backquoted expression as calls of LIST* and so on, so
+	     ;; there can't be a comment in it
+	     (WRAP (CHAR VALUE)
+	       (LET ((OLD (GET-MACRO-CHARACTER CHAR)))
+		 (SET-MACRO-CHARACTER
+		  CHAR #'(LAMBDA (S C)
+			   (LET ((BEFORE TEMPLATE))
+			     (SETQ TEMPLATE VALUE)
+			     (UNWIND-PROTECT (FUNCALL OLD S C)
+			       (SETQ TEMPLATE BEFORE))))))))
+      (DECLARE (IGNORABLE #'WRAP))
+      (SET-MACRO-CHARACTER #\; #'(LAMBDA (S C)
+				   (DECLARE (IGNORE C))
+				   (COMMENT S (- (FILE-POSITION S) 1))))
+      (SET-DISPATCH-MACRO-CHARACTER
+       #\# #\| #'(LAMBDA (S C N)
+		   (DECLARE (IGNORE C N))
+		   (COMMENT S (- (FILE-POSITION S) 2))))
+      ;; The form has been read before.  Don't evaluate anything again.
+      (SET-DISPATCH-MACRO-CHARACTER
+       #\# #\. #'(LAMBDA (S C N)
+		   (DECLARE (IGNORE C N))
+		   (READ S T NIL T)
+		   '|#.|))
+      #+:ccl (WRAP #\` T)
+      #+:ccl (WRAP #\, NIL)
+      (LET ((X (WITH-INPUT-FROM-STRING (S TEXT)
+		 (IGNORE-ERRORS (READ S)))))
+	(VALUES X (NREVERSE REST))))))
+
+;; TEXT is that of the form X.  Return the form with its comments in it.  The
+;; second value is a list of those that can't be in it, because they are
+;; where no list element can be, or X has something that looks like a comment.
+(DEFUN ADD-COMMENTS (X TEXT)
+  (COND ((NOT (OR (FIND #\; TEXT)
+		  (SEARCH "#|" TEXT)))
+	 X)
+	((NLISTP X)
+	 X)
+	(T (OR (HAS-COMMENTS X)
+	       (MULTIPLE-VALUE-BIND (NEW REST)
+		   (READ-WITH-COMMENTS TEXT T)
+		 (AND (CONSP NEW)
+		      (NOT (COMMENTP (CAR NEW)))
+		      ;; The name must be the second element
+		      (NOT (AND (CONSP (CDR NEW))
+				(COMMENTP (CADR NEW))
+				(NOT (MEMBER (CAR NEW) '(PROGN EVAL-WHEN)))))
+		      (SAME-CODE X (CODE-OF NEW))
+		      (RETURN-FROM ADD-COMMENTS
+			(VALUES (COND ((HAS-COMMENTS NEW) NEW)
+				      (T X))
+				REST)))))
+	   (VALUES X (NTH-VALUE 1 (READ-WITH-COMMENTS TEXT NIL))))))
+
+;;; Writing them
+
+(DEFUN WRITE-COMMENT (COMMENT COL S)
+  (LET ((FIRST T))
+    (DOLIST (LINE (SPLIT-LINES (CADR COMMENT)))
+      (OR FIRST
+	  (FORMAT S "~%~V,0T" COL))
+      (SETQ FIRST NIL)
+      (WRITE-STRING (COND ((EQ (CAR COMMENT) '**) ";;")
+			  (T ";"))
+		    S)
+      (OR (STRING= LINE "")
+	  (FORMAT S " ~A" LINE)))))
+
+;; COMMENTS as text before a definition
+(DEFUN COMMENT-LINES (COMMENTS)
+  (WITH-OUTPUT-TO-STRING (S)
+    (DOLIST (C COMMENTS)
+      (WRITE-COMMENT (LIST '** (CADR C)) 0 S)
+      (TERPRI S))))
+
+;; TEXT is a printed form with strings in place of its comments.  MARKS is a list
+;; of (string . comment), in order.  Return the text with the comments.
+(DEFUN INSERT-COMMENTS (TEXT MARKS)
+  (LET ((OUT "")
+	(I 0)
+	(AFTER-COMMENT NIL))
+    (DOLIST (M MARKS)
+      (LET* ((MARK (FORMAT NIL "~S" (CAR M)))
+	     (P (OR (SEARCH MARK TEXT :START2 I)
+		    (ERROR "Comment not found")))
+	     (COMMENT (CDR M))
+	     (BEFORE (SUBSEQ TEXT I P))
+	     (ONLY-WHITE (EVERY #'WHITEP BEFORE))
+	     COL AT NEXT)
+	(SETQ OUT (CONCATENATE 'STRING OUT BEFORE))
+	(SETQ COL (COLUMN-AT OUT (LENGTH OUT)))
+	(COND ((AND (EQ (CAR COMMENT) '*)
+		    (NOT (AND AFTER-COMMENT ONLY-WHITE)))
+	       (SETQ OUT (CONCATENATE 'STRING (STRING-RIGHT-TRIM '(#\Space #\Newline) OUT)
+				      "  "))
+	       (SETQ AT (COLUMN-AT OUT (LENGTH OUT))))
+	      (T (OR (LINE-START-P OUT (LENGTH OUT))
+		     (SETQ OUT (CONCATENATE 'STRING
+					    (STRING-RIGHT-TRIM '(#\Space) OUT)
+					    (STRING #\Newline)
+					    (MAKE-STRING COL :INITIAL-ELEMENT #\Space))))
+		 (SETQ COMMENT (LIST '** (CADR COMMENT)))
+		 (SETQ AT COL)))
+	(SETQ OUT (CONCATENATE 'STRING OUT
+			       (WITH-OUTPUT-TO-STRING (S)
+				 (WRITE-COMMENT COMMENT AT S))))
+	(SETQ I (+ P (LENGTH MARK)))
+	;; What follows must be on another line
+	(SETQ NEXT (OR (POSITION-IF-NOT #'BLANKP TEXT :START I)
+		       (LENGTH TEXT)))
+	(OR (AND (< NEXT (LENGTH TEXT))
+		 (EQL (CHAR TEXT NEXT) #\Newline))
+	    (SETQ OUT (CONCATENATE 'STRING OUT (STRING #\Newline)
+				   (MAKE-STRING COL :INITIAL-ELEMENT #\Space))))
+	(SETQ I NEXT)
+	(SETQ AFTER-COMMENT T)))
+    (CONCATENATE 'STRING OUT (SUBSEQ TEXT I))))
+
+;; Like FORM-TEXT, but for source.  If COMMENTS is NIL, X has only lists that
+;; look like comments.
+(DEFUN SOURCE-TEXT (X CIRCLE COMMENTS)
+  (LET ((CIRCLE (OR CIRCLE (CIRCULARP X)))
+	(MARKS NIL))
+    (COND ((NOT (AND COMMENTS (HAS-COMMENTS X)))
+	   (FORM-TEXT X CIRCLE))
+	  (T (LET* ((*COMMENTS* T)
+		    (CODE (CODE-OF X))
+		    ;; They are wide so that the pretty printer starts new lines
+		    (MARKED (REPLACE-COMMENTS
+			     #'(LAMBDA (C)
+				 (LET ((M (FORMAT NIL "@@ comment ~D ~80,,,'@A"
+						  (LENGTH MARKS) "")))
+				   (PUSH (CONS M C) MARKS)
+				   (LIST M)))
+			     X))
+		    (TEXT (FORM-TEXT MARKED CIRCLE))
+		    (RESULT (AND TEXT
+				 (IGNORE-ERRORS
+				  (INSERT-COMMENTS TEXT (REVERSE MARKS))))))
+	       (COND ((AND RESULT
+			   (SAME-CODE CODE
+				      (IGNORE-ERRORS (READ-FROM-STRING RESULT))))
+		      RESULT)
+		     ;; Better in another place than lost
+		     (T (LET ((TEXT (FORM-TEXT CODE CIRCLE)))
+			  (AND TEXT
+			       (JOIN-TEXT (STRING #\Newline)
+					  (COMMENT-LINES (MAPCAR #'CDR (REVERSE MARKS)))
+					  (STRING-LEFT-TRIM '(#\Newline) TEXT)))))))))))
+
 ;;; The record of definitions, from which MAKEFILE writes the text form of a
 ;;; package.
 
@@ -2243,7 +2653,13 @@
 
 ;; FIRST is the number of the first definition, and LAST that of the latest
 ;; one that changed it.
-(COMMON-LISP:DEFSTRUCT EDDEF KIND NAME PACKAGE FORM FIRST LAST)
+(COMMON-LISP:DEFSTRUCT EDDEF
+  KIND NAME PACKAGE
+  FORM			; with comments
+  CODE			; without
+  LITERAL		; true if FORM only has lists that look like comments
+  FIRST LAST
+  LEAD AFTER)		; text of comments before and after it, or NIL
 
 (DEFVAR *DEFINITIONS* (MAKE-HASH-TABLE :TEST 'EQUAL))
 (DEFVAR *DEFINITION-COUNT* 0)
@@ -2294,29 +2710,44 @@
 	   *PACKAGE*)
 	  (T HOME))))
 
+;; The comments, as text, that were read before the form that is being loaded.
+;; The next definition gets them.  NIL if nothing is being loaded.
+;; *LAST-DEFINITION* is the one that was recorded last.
+(DEFVAR *LEAD* NIL)
+(DEFVAR *LAST-DEFINITION* NIL)
+
 ;; Record the form FORM, which has been evaluated.  A new definition of
 ;; something keeps its place.  The editor itself is not recorded.
 (DEFUN RECORD-DEFINITION (FORM)
-  (LET* ((KIND (DEFINER-KIND FORM))
-	 (NAME (DEFINED-NAME FORM))
-	 (KEY (DEFINITION-KEY FORM))
-	 (OLD (GETHASH KEY *DEFINITIONS*))
+  (LET* ((CODE (CODE-OF FORM))
+	 (KIND (DEFINER-KIND CODE))
+	 (NAME (DEFINED-NAME CODE))
+	 (KEY (DEFINITION-KEY CODE))
+	 (D (GETHASH KEY *DEFINITIONS*))
 	 (PKG (DEFINITION-PACKAGE KIND NAME)))
-    (COND ((EQ PKG (FIND-PACKAGE "LISPEDIT")))
-	  ((NULL OLD)
-	   (INCF *DEFINITION-COUNT*)
-	   (SETF (GETHASH KEY *DEFINITIONS*)
-		 (MAKE-EDDEF :KIND KIND :NAME NAME :PACKAGE PKG :FORM FORM
-			     :FIRST *DEFINITION-COUNT*
-			     :LAST *DEFINITION-COUNT*)))
-	  ((NOT (AND (STRING= (CAR FORM) (CAR (EDDEF-FORM OLD)))
-		     (EQUAL (EDIN (CDR FORM)) (EDIN (CDR (EDDEF-FORM OLD))))))
-	   (SETF (EDDEF-FORM OLD) FORM
-		 (EDDEF-LAST OLD) (INCF *DEFINITION-COUNT*))))
+    (COND ((NOT (EQ PKG (FIND-PACKAGE "LISPEDIT")))
+	   (COND ((NULL D)
+		  (INCF *DEFINITION-COUNT*)
+		  (SETQ D (MAKE-EDDEF :KIND KIND :NAME NAME :PACKAGE PKG
+				      :FIRST *DEFINITION-COUNT*
+				      :LAST *DEFINITION-COUNT*))
+		  (SETF (GETHASH KEY *DEFINITIONS*) D))
+		 ((NOT (AND (STRING= (CAR CODE) (CAR (EDDEF-CODE D)))
+			    (SAME-CODE (CDR CODE) (CDR (EDDEF-CODE D)))))
+		  (SETF (EDDEF-LAST D) (INCF *DEFINITION-COUNT*))))
+	   (SETF (EDDEF-FORM D) FORM
+		 (EDDEF-CODE D) CODE
+		 (EDDEF-LITERAL D) (NOT *COMMENTS*))
+	   ;; Keep the comments if it was not loaded
+	   (COND (*LEAD*
+		  (SETF (EDDEF-LEAD D) *LEAD*
+			(EDDEF-AFTER D) NIL)
+		  (SETQ *LEAD* "")))
+	   (SETQ *LAST-DEFINITION* D)))
     ;; The source of a function that is now something else
     (AND (EQ KIND 'FUNCTION)
 	 (SYMBOLP NAME)
-	 (NOT (MEMBER (CAR FORM) '(DEFUN DEFMACRO) :TEST #'STRING=))
+	 (NOT (MEMBER (CAR CODE) '(DEFUN DEFMACRO) :TEST #'STRING=))
 	 (REMPROP NAME 'FNCELL))
     NAME))
 
@@ -2325,16 +2756,10 @@
 (DEFUN STANDARDP (SYM)
   (EQ SYM (FIND-SYMBOL (SYMBOL-NAME SYM) "COMMON-LISP")))
 
-;; Record what the form X defined, if it used the standard definers.  Ours
-;; have already done it.
+;; Record what the form X defined, if it used a standard definer.  Ours have
+;; already done it.
 (DEFUN RECORD-STANDARD (X)
-  (COND ((NLISTP X))
-	((EQ (CAR X) 'PROGN)
-	 (MAPC #'RECORD-STANDARD (CDR X)))
-	((EQ (CAR X) 'EVAL-WHEN)
-	 (AND (INTERSECTION '(:EXECUTE EVAL) (CADR X))
-	      (MAPC #'RECORD-STANDARD (CDDR X))))
-	((AND (DEFINER-KIND X)
+  (COND ((AND (DEFINER-KIND X)
 	      (STANDARDP (CAR X)))
 	 (LET ((NAME (CADR X)))
 	   (CASE (CAR X)
@@ -2347,37 +2772,150 @@
 	 (RECORD-DEFINITION X)))
   NIL)
 
+;; True if the source of NAME only has lists that look like comments
+(DEFUN LITERALP (KIND NAME)
+  (LET ((D (GETHASH (LIST KIND NAME) *DEFINITIONS*)))
+    (AND D
+	 (EDDEF-LITERAL D))))
+
 ;; The variable SYM was given the value VAL with EDITV, so that is now its
 ;; definition.
 (DEFUN RECORD-VALUE (SYM VAL)
   (LET* ((OLD (GETHASH (LIST 'VARIABLE SYM) *DEFINITIONS*))
-	 (FORM (AND OLD (EDDEF-FORM OLD))))
+	 (FORM (AND OLD (EDDEF-CODE OLD)))
+	 (*COMMENTS* (NOT (HAS-COMMENTS VAL))))
     (AND OLD
 	 (RECORD-DEFINITION
 	  (LIST* (CAR FORM) SYM (LIST 'QUOTE (EDCOPY VAL)) (CDDDR FORM))))))
 
+;; Evaluate the form X read from a file, and record what it defines.  SOURCE is
+;; the same with comments.
+(DEFUN LOAD-FORM (X SOURCE)
+  (COND ((AND (CONSP X)
+	      (OR (EQ (CAR X) 'PROGN)
+		  (AND (EQ (CAR X) 'EVAL-WHEN)
+		       (CONSP (CDR X))
+		       (LISTP (CADR X)))))
+	 (LET ((FORMS (COND ((EQ (CAR X) 'PROGN) (CDR X))
+			    ((INTERSECTION '(:EXECUTE EVAL) (CADR X)) (CDDR X))))
+	       (VALUE NIL)
+	       (N (COND ((EQ (CAR X) 'PROGN) 1)
+			(T 2))))
+	   ;; FORMS are the elements of SOURCE that are not comments
+	   (AND FORMS
+		(DOLIST (S SOURCE)
+		  (COND ((AND *COMMENTS* (COMMENTP S))
+			 (SETQ *LEAD* (CONCATENATE 'STRING *LEAD*
+						   (COMMENT-LINES (LIST S)))))
+			((> N 0) (DECF N))
+			(T (SETQ VALUE (LOAD-FORM (POP FORMS) S))))))
+	   VALUE))
+	((AND (DEFINER-KIND X)
+	      (MEMBER (SYMBOL-PACKAGE (CAR X))
+		      (LIST (FIND-PACKAGE "LISPEDIT")
+			    (FIND-PACKAGE "LISPEDIT-DEFINERS"))))
+	 ;; It removes the comments itself
+	 (EVAL SOURCE))
+	(T (PROG1 (EVAL X)
+	     (RECORD-STANDARD SOURCE)))))
+
+;; Return the comments in TEXT from I on, as text, and the position of what
+;; follows them.
+(DEFUN LEADING-COMMENTS (TEXT I)
+  (LET ((START NIL)
+	(END (LENGTH TEXT)))
+    (LOOP
+      (SETQ I (OR (POSITION-IF-NOT #'WHITEP TEXT :START I) END))
+      (LET ((E (COND ((EQL I END) NIL)
+		     ((EQL (CHAR TEXT I) #\;) (LINE-END TEXT I))
+		     ((AND (< (1+ I) END)
+			   (STRING= "#|" TEXT :START2 I :END2 (+ I 2)))
+		      (BLOCK-END TEXT I)))))
+	(OR E (RETURN))
+	(OR START (SETQ START I))
+	(SETQ I E)))
+    (VALUES (COND (START
+		   (LET* ((E (1+ (POSITION-IF-NOT #'WHITEP TEXT :END I :FROM-END T))))
+		     ;; Keep an empty line after them
+		     (JOIN-TEXT (SUBSEQ TEXT START E)
+				(STRING #\Newline)
+				(COND ((> (COUNT #\Newline TEXT :START E :END I) 1)
+				       (STRING #\Newline))))))
+		  (T ""))
+	    I)))
+
+(DEFUN READ-ALL (S)
+  (WITH-OUTPUT-TO-STRING (OUT)
+    (LET ((BUFFER (MAKE-STRING 4096)))
+      (LOOP
+	(LET ((N (READ-SEQUENCE BUFFER S)))
+	  (AND (EQL N 0)
+	       (RETURN))
+	  (WRITE-STRING BUFFER OUT :END N))))))
+
 ;; Like COMMON-LISP:LOAD, but only for source files.  Definitions are recorded
-;; even if the file uses the standard DEFUN, DEFVAR and so on.
+;; with their comments, even if the file uses the standard DEFUN, DEFVAR and
+;; so on.
 (DEFUN LOAD (FNAME &KEY VERBOSE PRINT (IF-DOES-NOT-EXIST :ERROR)
 		   (EXTERNAL-FORMAT :DEFAULT))
   (WITH-OPEN-FILE (S FNAME :DIRECTION :INPUT
 		     :IF-DOES-NOT-EXIST (AND IF-DOES-NOT-EXIST :ERROR)
 		     :EXTERNAL-FORMAT EXTERNAL-FORMAT)
-    (PROG (EXP VALUE
+    (PROG (TEXT EXP VALUE START USUAL MOVED
+	   (POS 0)
 	   ;; IN-PACKAGE in the file must not have any effect afterwards
 	   (*PACKAGE* *PACKAGE*)
-	   (*READTABLE* *READTABLE*))
+	   (*READTABLE* *READTABLE*)
+	   (*COMMENTS* T)
+	   (*LEAD* "")
+	   (*LAST-DEFINITION* NIL))
      (OR S
 	 (RETURN NIL))
      (AND VERBOSE
 	  (FORMAT T "~&;; Loading ~A~%" FNAME))
+     (SETQ TEXT (READ-ALL S))
      LOOP
+     (SETQ START POS)
+     (SETQ USUAL (USUAL-COMMENTS-P))
+     (COND (USUAL
+	    (MULTIPLE-VALUE-BIND (LEAD NEXT)
+		(LEADING-COMMENTS TEXT POS)
+	      (SETQ *LEAD* (CONCATENATE 'STRING *LEAD* LEAD))
+	      (SETQ START NEXT))))
      ;; S itself can't occur in the file
-     (SETQ EXP (READ S NIL S))
-     (AND (EQ EXP S)
-	  (RETURN T))
-     (SETQ VALUE (EVAL EXP))
-     (RECORD-STANDARD EXP)
+     (MULTIPLE-VALUE-SETQ (EXP POS)
+       (READ-FROM-STRING TEXT NIL S :START START :PRESERVE-WHITESPACE T))
+     (COND ((EQ EXP S)
+	    ;; Comments at the end of the file
+	    (AND *LAST-DEFINITION*
+		 (STRING/= *LEAD* "")
+		 (SETF (EDDEF-AFTER *LAST-DEFINITION*)
+		       (JOIN-TEXT (OR (EDDEF-AFTER *LAST-DEFINITION*)
+				      (STRING #\Newline))
+				  *LEAD*)))
+	    (AND MOVED
+		 (WARN "LOAD had to put these comments before the definition that they are in:~
+~{~%  ~A~}"
+		       (MAPCAR #'CADR (REVERSE MOVED))))
+	    (RETURN T)))
+     (MULTIPLE-VALUE-BIND (SOURCE REST)
+	 (COND (USUAL (ADD-COMMENTS EXP (SUBSEQ TEXT START POS)))
+	       (T EXP))
+       (SETQ *LEAD* (CONCATENATE 'STRING *LEAD* (COMMENT-LINES REST)))
+       (SETQ MOVED (REVAPPEND REST MOVED))
+       (LET ((LAST *LAST-DEFINITION*)
+	     ;; Lists in the code itself may look like comments
+	     (*COMMENTS* (NOT (HAS-COMMENTS EXP))))
+	 (SETQ VALUE (LOAD-FORM EXP SOURCE))
+	 ;; A comment after it on the same line
+	 (LET ((P (POSITION-IF-NOT #'BLANKP TEXT :START POS)))
+	   (COND ((AND USUAL P
+		       (NOT (EQ LAST *LAST-DEFINITION*))
+		       (EQL (CHAR TEXT P) #\;))
+		  (SETF (EDDEF-AFTER *LAST-DEFINITION*)
+			(JOIN-TEXT "  " (SUBSEQ TEXT P (LINE-END TEXT P))
+				   (STRING #\Newline)))
+		  (SETQ POS (LINE-END TEXT P)))))))
      (AND PRINT
 	  (FORMAT T "~&~S~%" VALUE))
      (GO LOOP))))
@@ -2393,7 +2931,7 @@
 		  #'(LAMBDA (FORM ENV)
 		      (DECLARE (IGNORE ENV))
 		      (LET ((X (CONS STANDARD (CDR FORM))))
-			`(PROGN ,X
+			`(PROGN ,(CODE-OF X)
 				(RECORD-DEFINITION ',X))))))))))
 
 ;; Make the editor available in the package PKG, with all of the definers that
@@ -2466,25 +3004,17 @@
 
 ;; All symbols in X
 (DEFUN SYMBOLS-IN (X)
-  (LET ((SEEN (MAKE-HASH-TABLE :TEST 'EQ))
-	(CELLS (MAKE-HASH-TABLE :TEST 'EQ))
-	(SYMS NIL))
-    (LABELS ((WALK (X)
-	       (LOOP
-		 (COND ((CONSP X)
-			(AND (GETHASH X CELLS)
-			     (RETURN))
-			(SETF (GETHASH X CELLS) T)
-			(WALK (CAR X))
-			(SETQ X (CDR X)))
-		       (T (AND X
-			       (SYMBOLP X)
-			       (NOT (GETHASH X SEEN))
-			       (SETF (GETHASH X SEEN) T)
-			       (PUSH X SYMS))
-			  (RETURN))))))
-      (WALK X))
-    (NREVERSE SYMS)))
+  (LET ((SYMS (MAKE-HASH-TABLE :TEST 'EQ))
+	(RESULT NIL))
+    (MAP-CELLS #'(LAMBDA (X)
+		   (DOLIST (A (LIST (CAR X) (CDR X)))
+		     (COND ((AND A
+				 (SYMBOLP A)
+				 (NOT (GETHASH A SYMS)))
+			    (SETF (GETHASH A SYMS) T)
+			    (PUSH A RESULT)))))
+	       X)
+    (NREVERSE RESULT)))
 
 ;; The definitions of the package PKG in the order in which to write them.
 ;; That is the order in which they were first made.  But if one was changed
@@ -2507,7 +3037,7 @@
 	       (COND ((NOT (GETHASH D DONE))
 		      (SETF (GETHASH D DONE) T)
 		      (LET ((RUNS (OR RUNS (NOT (PLAINP D)))))
-			(DOLIST (SYM (SYMBOLS-IN (EDIN (CDR (DEFINITION-FORM D)))))
+			(DOLIST (SYM (SYMBOLS-IN (CDR (DEFINITION-FORM D))))
 			  (DOLIST (KIND '(TYPE VARIABLE FUNCTION))
 			    (LET ((N (GETHASH (LIST KIND SYM) *DEFINITIONS*)))
 			      (AND N
@@ -2523,7 +3053,7 @@
 ;; Call FUNCTION with the names of the functions made by the DEFSTRUCT D
 (DEFUN STRUCT-FUNCTIONS (D FUNCTION)
   (LET* ((NAME (EDDEF-NAME D))
-	 (SPEC (CADR (EDDEF-FORM D)))
+	 (SPEC (CADR (EDDEF-CODE D)))
 	 (OPTIONS (MAPCAR #'(LAMBDA (O)
 			      (COND ((CONSP O) O)
 				    (T (LIST O))))
@@ -2538,7 +3068,7 @@
 		 (COND (SYM (FUNCALL FUNCTION SYM)
 			    (FUNCALL FUNCTION (LIST 'SETF SYM))))))
 	     (SLOTS (D)
-	       (LET* ((FORM (EDDEF-FORM D))
+	       (LET* ((FORM (EDDEF-CODE D))
 		      (INCLUDE (AND (CONSP (CADR FORM))
 				    (FIND-IF #'(LAMBDA (O)
 						 (AND (CONSP O)
@@ -2563,7 +3093,7 @@
 
 ;; The names of the functions that the definition D makes besides its own
 (DEFUN IMPLIED-FUNCTIONS (D)
-  (LET ((FORM (EDDEF-FORM D))
+  (LET ((FORM (EDDEF-CODE D))
 	(NAME (EDDEF-NAME D))
 	(FNS NIL))
     (COND ((EQ (EDDEF-KIND D) 'METHOD)
@@ -2647,6 +3177,12 @@
 		       (T (FORM-TEXT (PACKAGE-FORM PKG) NIL)))
 		 (FORM-TEXT (LIST 'IN-PACKAGE (PACKAGE-NAME PKG)) NIL))))
 
+;; The text TEXT of the definition D with the comments around it
+(DEFUN DEFINITION-TEXT (D TEXT)
+  (LET ((TEXT (STRING-TRIM '(#\Newline #\Space) TEXT)))
+    (JOIN-TEXT (STRING #\Newline) (EDDEF-LEAD D) TEXT
+	       (OR (EDDEF-AFTER D) (STRING #\Newline)))))
+
 ;; All of the text is produced before the file is opened, so that an error
 ;; can't damage an existing file.
 (DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
@@ -2690,8 +3226,10 @@
 		 (OR (GET SYM 'SETF-FNCELL)
 		     (NOT (MEMBER NAME IMPLIED :TEST #'EQUAL)))
 		 (PUSHNEW SYM SETF-FNS))))))
-    (FLET ((ADD (SYM FORM CIRCLE)
-	     (LET ((FT (AND FORM (FORM-TEXT FORM CIRCLE))))
+    (FLET ((ADD (SYM FORM CIRCLE &OPTIONAL SOURCE)
+	     (LET ((FT (AND FORM
+			    (COND (SOURCE (SOURCE-TEXT FORM CIRCLE T))
+				  (T (FORM-TEXT FORM CIRCLE))))))
 	       (COND ((NULL FT) (PUSH SYM NOT-SAVED))
 		     ;; The value needs a structure type to be defined
 		     ((AND CIRCLE DEFINITIONS (SEARCH "#S(" FT))
@@ -2709,18 +3247,19 @@
 		   (T `(DEFPARAMETER ,SYM ',(SYMBOL-VALUE SYM))))
 	     T))
       (DOLIST (SYM MACROS)
-	(ADD SYM (SOURCE-FORM SYM 'MACRO) NIL))
+	(ADD SYM (SOURCE-FORM SYM 'MACRO) NIL T))
       (DOLIST (D DEFINITIONS)
 	(LET* ((FORM (DEFINITION-FORM D))
-	       ;; Only a value from EDITV may be circular
+	       ;; A value from EDITV may have parts in common
 	       (FT (AND FORM
-			(FORM-TEXT FORM (EQ (EDDEF-KIND D) 'VARIABLE)))))
-	  (COND (FT (PUSH FT TEXT))
+			(SOURCE-TEXT FORM (EQ (EDDEF-KIND D) 'VARIABLE)
+				     (NOT (EDDEF-LITERAL D))))))
+	  (COND (FT (PUSH (DEFINITION-TEXT D FT) TEXT))
 		(FORM (PUSH (OR (EDDEF-NAME D) (CAR FORM)) NOT-SAVED)))))
       (DOLIST (SYM FNS)
-	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL))
+	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL T))
       (DOLIST (SYM SETF-FNS)
-	(ADD (LIST 'SETF SYM) (SOURCE-FORM SYM 'SETF) NIL))
+	(ADD (LIST 'SETF SYM) (SOURCE-FORM SYM 'SETF) NIL T))
       (SETQ TEXT (APPEND LATER TEXT))
       (DOLIST (SYM COMMANDS)
 	(DOLIST (FORM (COMMAND-FORMS SYM))

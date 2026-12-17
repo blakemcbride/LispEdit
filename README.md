@@ -41,7 +41,7 @@ for the editor is contained in the file named EDIT.txt
 There is also a function named MAKEFILE.  It writes a package, with all
 of its recorded definitions in their original order, into an external
 text file in a form suitable for reloading with the accompanying LOAD.
-Comments are not kept.
+Comments in files read with that LOAD are kept, and can be edited.
 
 FUTURE
 
