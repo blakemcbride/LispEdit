@@ -209,9 +209,24 @@ Evaluation:
 	E expr           Evaluate expression expr.  If it signals an error,
 	                 the error is printed and editing continues.
 
-	(ESET x c1...)   Sets atom x to the edit commands c1...
-	x                Executes the edit commands associates with atom x.
-	(ESET x)         Disassociates all edit commands from atom x.
+Defining commands:
+
+	(M x c1 ...)     Defines x as a command that executes c1 ...
+	(M (x) (a1 ... an) c1 ...)
+	                 Defines (x e1 ... en) as a command that executes
+	                 c1 ... with each ai replaced by ei.
+	(M (x) a c1 ...) Same, but a is replaced by the list of all
+	                 arguments.
+	(M x)  (M (x))   Removes the definition.
+	(ORIGINAL c1 ...)
+	                 Executes c1 ... ignoring all definitions made by M.
+
+	Ex.:  (M BP BK UP P) defines BP, and (M (BP) (N) (BK N) UP P) defines
+	(BP 3).  The two are independent.  An existing command may be
+	redefined: (M P (ORIGINAL PP)).  If one of the commands fails, none
+	of them have any effect.
+
+	(ESET x c1 ...)  Same as (M x c1 ...)
 
 Utility functions:
 

@@ -802,6 +802,42 @@ their value can't be written to a file:~{ ~S~}"
     (EDVALID (COND (FROM-SPEC CHAIN)
 		   (T NEW)))))
 
+;; Definitions of commands by the user are kept on the property lists:
+;;     DEEDITA   for an atom: a form that returns the list of commands
+;;     DEEDITL   for a list: (parameters . commands)
+
+;; Return the commands for the list command with definition DEF and
+;; arguments ARGS.  Missing arguments are NIL.
+(DEFUN EDEXPAND (DEF ARGS)
+  (COND ((NULL (CAR DEF))
+	 (CDR DEF))
+	((CONSP (CAR DEF))
+	 (SUBLIS (MAPLIST #'(LAMBDA (PARAMETERS)
+			      (CONS (CAR PARAMETERS)
+				    (NTH (- (LENGTH (CAR DEF))
+					    (LENGTH PARAMETERS))
+					 ARGS)))
+			  (CAR DEF))
+		 (CDR DEF)))
+	(T (SUBST ARGS (CAR DEF) (CDR DEF)))))
+
+;; Define a command.  L is (name . commands) or ((name) parameters . commands).
+;; Without commands, the definition is removed.
+(DEFUN EDDEFINE (L)
+  (LET* ((LISTP (CONSP (CAR L)))
+	 (NAME (COND (LISTP (CAAR L))
+		     (T (CAR L)))))
+    (OR (AND NAME
+	     (SYMBOLP NAME))
+	(EDFAIL "ILLEGAL COMMAND"))
+    (COND (LISTP
+	   (COND ((CDDR L)
+		  (SETF (GET NAME 'DEEDITL) (CDR L)))
+		 (T (REMPROP NAME 'DEEDITL))))
+	  ((CDR L)
+	   (SETF (GET NAME 'DEEDITA) (LIST 'QUOTE (CDR L))))
+	  (T (REMPROP NAME 'DEEDITA)))))
+
 ;; Execute the list of commands EDCOM starting at CHAIN.  MODE is
 ;;     TOP      called by EDITS.  If EDCOM is NIL, read commands from the user.
 ;;     NIL      commands that are part of another command
@@ -885,6 +921,9 @@ their value can't be written to a file:~{ ~S~}"
 	    (GO NUMCARX))
 	   ((NOT (SYMBOLP X))
 	    (GO UNKNOWN))
+	   ((AND (GET X 'DEEDITL)
+		 (NOT (EQ MODE 'BUILTIN)))
+	    (SUBCOMS (EDEXPAND (GET X 'DEEDITL) L)))
 	   (T (CASE (EDCOMNAME X)
 		(R (COND ((NOT (EDSUBST (CADR L)
 					(CAR L) CL))
@@ -957,10 +996,9 @@ their value can't be written to a file:~{ ~S~}"
 			(GO SETCHAIN))
 		(ESET (COND (L (COND
 				 ((SYMBOLP (CAR L))
-				  (COND
-				    ((CADR L)
-				     (SETF (GET (CAR L) 'DEEDITA) (LIST 'QUOTE (CDR L))))
-				    (T (REMPROP (CAR L) 'DEEDITA))))))))
+				  (EDDEFINE L))))))
+		(M (EDDEFINE L))
+		(ORIGINAL (SUBCOMS L 'BUILTIN))
 		(OTHERWISE (GO CONT)))))
      (GO NEXT)
      CONT
@@ -1078,6 +1116,10 @@ their value can't be written to a file:~{ ~S~}"
 	   ((AND (EQ MODE 'LOCATE)
 		 (EQ (EDCOMNAME X) 'E))
 	    (GO UNKNOWN))
+	   ((AND (SYMBOLP X)
+		 (GET X 'DEEDITA)
+		 (NOT (EQ MODE 'BUILTIN)))
+	    (SUBCOMS (EVAL (GET X 'DEEDITA))))
 	   ;; These need an argument, which must not be read from the user
 	   ((AND BATCH
 		 (NULL EDCOM)
@@ -1167,9 +1209,7 @@ their value can't be written to a file:~{ ~S~}"
 		   (COND ((SYMBOLP A)
 			  (SETF (GET A 'EDITVALUE) CL))
 			 (T (GO ILLG))))
-		(OTHERWISE (COND ((AND (SYMBOLP X) (GET X 'DEEDITA))
-				  (SUBCOMS (EVAL (GET X 'DEEDITA))))
-				 (T (GO UNKNOWN)))))))
+		(OTHERWISE (GO UNKNOWN)))))
      (GO NEXT)
      ;; COMMAND does not exist
      UNKNOWN

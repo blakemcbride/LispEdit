@@ -1029,6 +1029,38 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(A (B (C) D) E))
 
 ;;; ============================================================
+;;; 38. Macros
+;;; ============================================================
+(format t "~%--- Macros ---~%")
+
+(test-edits "M with an atom" '(A (B) C) '((M BX BK (1 X)) 3 BX OK) '(A (X) C))
+(test-edits "M with parameters"
+	    '(A B C D) '((M (PUT) (N V) (N V)) (PUT 2 X) (PUT 3 Y) OK) '(A X Y D))
+(test-edits "Parameters are replaced at the same time"
+	    '(A B) '((M (TWO) (P1 P2) (N P1 P2)) (TWO P2 Q) OK) '(A B P2 Q))
+(test-edits "Missing arguments are NIL" '(A) '((M (TWO) (P1 P2) (N P1 P2)) (TWO X) OK)
+	    '(A X NIL))
+(test-edits "M with all arguments" '(A) '((M (ADD) ARGS (N . ARGS)) (ADD X Y) OK) '(A X Y))
+(test-edits "M without parameters" '(A) '((M (ADDZ) NIL (N Z)) (ADDZ) (ADDZ) OK) '(A Z Z))
+(test-edits "Atom and list definitions are independent"
+	    '(A) '((M BOTH (N ATOM)) (M (BOTH) (Y) (N Y)) BOTH (BOTH LIST) OK) '(A ATOM LIST))
+(test-edits "M may use other definitions"
+	    '(A) '((M M1 (N X)) (M M2 M1 M1) M2 OK) '(A X X))
+(test-edits "Redefining a command"
+	    '(A (B) C) '((M NX (ORIGINAL BK)) 3 NX (1 X) (M NX) OK) '(A (X) C))
+(test-edits "Commands do not use definitions of the user"
+	    '(A (B) C) '((M UP (99)) 2 (= X) (M UP) OK) '(A X C))
+(test-edits "M in a location" '(Z (P1 (A B))) '((M SECOND1 2) (LC A SECOND1) (= X) OK)
+	    '(Z (P1 (A X))))
+(test-edits "M with LC" '(Z (A) (A B)) '((M (2ND) X (LC . X) (LC . X)) (2ND A) (N Q) OK)
+	    '(Z (A) (A B Q)))
+(test-batch-error "Removed definition" '(A) '(M GONE (N X)) '(M GONE) 'GONE)
+(test-batch-error "Removed list definition" '(A) '(M (GONE) (Y) (N Y)) '(M (GONE)) '(GONE 1))
+(test-batch-error "M without a name" '(A) '(M 3 P))
+(test-edits "UNDO of a list macro"
+	    '(A B C D) '((M (PUT2) (V) (1 V) (2 V)) (PUT2 X) UNDO OK) '(A B C D))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
