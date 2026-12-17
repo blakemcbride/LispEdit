@@ -255,18 +255,52 @@ their value can't be written to a file:~{ ~S~}"
 ;; for a function, VALUE-EDIT-SAVE for a variable and PLIST-EDIT-SAVE for a
 ;; property list.  For the state, see EDITS.
 
-;; Return the state saved on SYM under PROPERTY, or NIL if there is none.  It
-;; is only used if what is to be edited is still the same.
+;; OK also keeps the state, but only of the last *EDMAXRECENT* things that were
+;; edited: (((property . symbol) . state) ...), latest first.  Property is the
+;; one that SAVE would use.
+(DEFVAR *EDRECENT* NIL)
+(DEFVAR *EDMAXRECENT* 30)
+
+;; Keep STATE after OK.  The next edit starts at the top level, / goes to where
+;; this one ended, and UNDO and the marks are as they are now.
+(DEFUN EDREMEMBER (SYM PROPERTY STATE)
+  (LET ((KEY (CONS PROPERTY SYM))
+	;; A copy, because the program may change the value of a variable
+	(STATE (EDCOPY STATE)))
+    (DESTRUCTURING-BIND (S CHAIN MARKS UNFIND PRINTED UNDO) STATE
+      (DECLARE (IGNORE PRINTED))
+      (SETQ STATE (LIST S
+			(CONS (LIST S) (LIST NIL))
+			MARKS
+			(COND ((CDAR CHAIN) CHAIN)
+			      (T UNFIND))
+			NIL
+			UNDO)))
+    (SETQ *EDRECENT* (CONS (CONS KEY STATE)
+			   (REMOVE KEY *EDRECENT* :KEY #'CAR :TEST #'EQUAL)))
+    (AND (> (LENGTH *EDRECENT*) *EDMAXRECENT*)
+	 (SETQ *EDRECENT* (SUBSEQ *EDRECENT* 0 *EDMAXRECENT*)))))
+
+;; Return the state that was kept by OK, if the result of that edit is still the
+;; same as NOW, or NIL.
+(DEFUN EDRECALL (SYM PROPERTY NOW)
+  (LET ((STATE (CDR (ASSOC (CONS PROPERTY SYM) *EDRECENT* :TEST #'EQUAL))))
+    (AND (EQUAL (CAR STATE) NOW)
+	 STATE)))
+
+;; Return the state to continue with, or NIL.  It is the one saved on SYM under
+;; PROPERTY, or else the one kept by OK.  It is only used if what is to be
+;; edited is still the same.
 (DEFUN EDSAVED (SYM PROPERTY NOW MSG)
   (LET ((SAVED (GET SYM PROPERTY)))
     (COND ((NULL SAVED)
-	   NIL)
+	   (EDRECALL SYM PROPERTY NOW))
 	  ((EQUAL (CAR SAVED) NOW)
 	   (CDR SAVED))
 	  (T (PRINC MSG *QUERY-IO*)
 	     (PRINC " - SAVED EDIT IGNORED" *QUERY-IO*)
 	     (TERPRI *QUERY-IO*)
-	     NIL))))
+	     (EDRECALL SYM PROPERTY NOW)))))
 
 ;; See EDITS
 (DEFVAR *EDSTATE-BOX* NIL)
@@ -306,6 +340,7 @@ their value can't be written to a file:~{ ~S~}"
 	       (SETQ EXIT-TYPE 'SAVE)))
 	(CASE EXIT-TYPE
 	  (OK (REMPROP ',SYM ',EDIT-SAVE)
+	      (EDREMEMBER ',SYM ',EDIT-SAVE STATE)
 	      (SETF (GET ',SYM ',FNCELL) RESULT)
 	      (CASE (CAR RESULT)
 		;; Use DEFUN so that the body is in a block named FN
@@ -331,7 +366,8 @@ their value can't be written to a file:~{ ~S~}"
 		   (EDSAVED ',A 'PLIST-EDIT-SAVE OLD "PROPERTY LIST HAS CHANGED")
 		   (LIST ,@L)))
       (CASE EXIT-TYPE
-	(OK (SETF (SYMBOL-PLIST ',A) VAL))
+	(OK (EDREMEMBER ',A 'PLIST-EDIT-SAVE STATE)
+	    (SETF (SYMBOL-PLIST ',A) VAL))
 	(SAVE (SETF (GET ',A 'PLIST-EDIT-SAVE)
 		    (CONS (COPY-TREE OLD) STATE))))
       (RETURN ',A)))
@@ -344,6 +380,7 @@ their value can't be written to a file:~{ ~S~}"
 		   (LIST ,@L)))
       (CASE EXIT-TYPE
 	(OK (REMPROP ',A 'VALUE-EDIT-SAVE)
+	    (EDREMEMBER ',A 'VALUE-EDIT-SAVE STATE)
 	    (SETQ ,A VAL))
 	(SAVE (SETF (GET ',A 'VALUE-EDIT-SAVE)
 		    (CONS (COPY-TREE ,A) STATE))))

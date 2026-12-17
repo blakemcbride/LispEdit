@@ -44,7 +44,12 @@ In what follows cexpr is the current expression.
  
 The following commands are implemented.
 
-        OK               Saves the changes and leaves the editor
+        OK               Saves the changes and leaves the editor.  If the same
+	                 function, variable or property list is edited again
+	                 and has not been changed otherwise, / goes to where
+	                 the last edit ended, the marks are still known, and
+	                 after UNBLOCK, UNDO can undo the changes of that
+	                 edit.  This is kept for the last 30 things edited.
 	STOP             Exits the editor without saving
 	UNDO             Undoes the last command that changed something and has
 	                 not been undone yet, and goes back to where it was

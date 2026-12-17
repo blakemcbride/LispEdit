@@ -1542,6 +1542,69 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "UNDO" '(A B C D E) '((MOVE (2 THRU 3) TO AFTER 5) UNDO OK) '(A B C D E))
 
 ;;; ============================================================
+;;; 52. State after OK
+;;; ============================================================
+(format t "~%--- State after OK ---~%")
+
+(setq *save-var* (list 'A (list 'B 'C) 'D))
+(cl:defun after-ok (&rest edits)
+  "Edit *SAVE-VAR* with each list of commands, and return what it is then"
+  (dolist (commands edits *save-var*)
+    (type-commands "" #'(lambda () (eval `(editv *save-var* ,@commands))))))
+
+(test-equal "The next edit starts at the top level" '(X (B C) D)
+	    (after-ok '(2) '('(1 X))))
+(test-equal "/ goes to where the last edit ended" '(X (Y C) D)
+	    (after-ok '(2) '('/ '(1 Y))))
+(test-equal "UNDO is blocked after OK" '(X (Z C) D)
+	    (after-ok '(2 '(1 Z)) '('undo)))
+(test-equal "UNBLOCK and UNDO after OK" '(X (Y C) D)
+	    (after-ok '('unblock 'undo)))
+(test-equal "Marks are kept after OK" '(X (Y Q) D)
+	    (after-ok '(2 2 '(mark m)) '('(/ m) '(= Q))))
+(test-equal "Nothing is kept if the value was changed" '(X (Y Q) CHANGED)
+	    (progn (setf (third *save-var*) 'CHANGED)
+		   (after-ok '('unblock '(1 Z)))))
+(test-equal "Nor is what was kept affected by changes to the value" '(X (Y Q) E)
+	    (progn (after-ok '('(3 E)))
+		   (setf (first *save-var*) 'OTHER)
+		   (after-ok '('unblock 'undo))
+		   (setf (first *save-var*) 'X)
+		   *save-var*))
+(test-equal "STOP does not change what was kept" '(X (Y Q) CHANGED)
+	    (after-ok '('unblock 'undo 'stop) '('unblock 'undo)))
+
+(defun ok-fn (x) (list x 1))
+(type-commands "" #'(lambda ()
+		      (editf ok-fn 'f 'list '(3 2))
+		      (editf ok-fn '/ '(n 3))))
+(test-equal "State after OK in EDITF" '(5 2 3) (ok-fn 5))
+(type-commands "" #'(lambda () (editf ok-fn 'unblock 'undo 'unblock 'undo)))
+(test-equal "UNDO of two edits with EDITF" '(5 1) (ok-fn 5))
+
+(setf (symbol-plist 'ok-sym) (list 'P1 1 'P2 2))
+(type-commands "" #'(lambda ()
+		      (editp ok-sym '(2 5))
+		      (editp ok-sym 'unblock 'undo '(4 6))))
+(test-equal "State after OK in EDITP" '(P1 1 P2 6) (symbol-plist 'ok-sym))
+
+(setq *save-var* '(A B))
+(test-equal "A function and a variable of the same name are separate" 2
+	    (let ((*edrecent* nil))
+	      (eval '(defun *save-var* (x) x))
+	      (type-commands "" #'(lambda ()
+				    (editv *save-var* '(1 x))
+				    (editf *save-var* '(n 1))))
+	      (length *edrecent*)))
+(let ((*edrecent* nil)
+      (*edmaxrecent* 1))
+  (type-commands "" #'(lambda ()
+			(editv *save-var* '(1 y))
+			(editp ok-sym '(2 7))))
+  (test-equal "Only the last ones are kept" '((plist-edit-save . ok-sym))
+	      (mapcar #'car *edrecent*)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
