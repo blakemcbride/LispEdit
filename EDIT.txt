@@ -386,6 +386,19 @@ Functions for use in programs:
 	                 and changes nothing, if a command in coms fails or
 	                 after STOP.  mess is printed first.
 
+	(EDIT4E pat x)   True if x matches the pattern pat.
+	(EDITFINDP x pat)
+	                 True if the command F pat would succeed in x.
+	(ESUBST new old expr errorflg charflg)
+	                 Like the command (R old new) in expr, which is changed
+	                 and returned.  Note the order.  Signals an error if
+	                 there is no old, and if errorflg is true also prints a
+	                 message.  If charflg is true, also replaces old where
+	                 it is only a part of a name or string.
+	(CHANGENAME fn from to)
+	                 Replaces from by to in the definition of the function
+	                 fn.  Value = fn, or NIL if there was nothing to replace.
+
 Utility functions:
 
 	(LOAD fname)     Load a file using the custom DEFUN and DEFMACRO

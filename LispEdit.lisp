@@ -26,6 +26,10 @@
 	   "MAKEFILE"
 	   "SAVE-IMAGE"
 	   "CEXPR"
+	   "EDIT4E"
+	   "EDITFINDP"
+	   "ESUBST"
+	   "CHANGENAME"
 	   "EDITE"
 	   "EDITL"
 	   "EDITFNS"))
@@ -2069,6 +2073,64 @@ their value can't be written to a file:~{ ~S~}"
 	     (CAR CHAIN))
 	    (T (EDRESTORE LOG NIL)
 	       (EDFAIL (OR MSG "STOPPED")))))))
+
+;; True if X matches the pattern PAT
+(DEFUN EDIT4E (PAT X)
+  (AND (EDMATCH PAT X)
+       T))
+
+;; True if the command F PAT would succeed at the top level of X
+(DEFUN EDITFINDP (X PAT)
+  (AND (EDFIND1ST PAT X (LIST X) (LIST NIL))
+       T))
+
+;; Like the command (R OLD NEW) with the current expression EXPR, which is
+;; changed and returned.  Signals an error if there is no OLD, and also prints a
+;; message if ERRORFLG is true.  If CHARFLG is true and OLD is a name or string
+;; without $, replaces it wherever it is part of a name or string.
+(DEFUN ESUBST (NEW OLD EXPR &OPTIONAL ERRORFLG CHARFLG)
+  (FLET ((ANYWHERE (X)
+	   (MAKE-SYMBOL (CONCATENATE 'STRING "$" (STRING X) "$")))
+	 (NAMEP (X)
+	   (OR (STRINGP X)
+	       (AND X
+		    (SYMBOLP X)
+		    (NOT (FIND #\$ (SYMBOL-NAME X)))))))
+    (COND ((AND CHARFLG (NAMEP OLD) (NAMEP NEW))
+	   (SETQ OLD (ANYWHERE OLD))
+	   (SETQ NEW (ANYWHERE NEW))))
+    (COND ((COND ((> *EDDEPTH* 0)	; called by a command, so can be undone
+		  (EDSUBST NEW OLD EXPR))
+		 (T (LET ((*EDLOG* NIL))
+		      (EDSUBST NEW OLD EXPR))))
+	   EXPR)
+	  (T (COND (ERRORFLG
+		    (PRINC OLD *QUERY-IO*)
+		    (PRINC " ?" *QUERY-IO*)
+		    (TERPRI *QUERY-IO*)))
+	     (EDFAIL "NOT FOUND")))))
+
+;; The source of the function or macro FN, or NIL if it is not known
+(DEFUN FUNCTION-SOURCE (FN)
+  (MULTIPLE-VALUE-BIND (SYM FNCELL)
+      (FUNCTION-PLACE FN)
+    (GET SYM FNCELL)))
+
+;; Replace FROM by TO in the definition of the function FN.  Returns FN, or NIL
+;; if there is no FROM in it.
+(DEFUN CHANGENAME (FN FROM TO)
+  (COND ((EDCONTAINS FROM (CDR (FUNCTION-SOURCE FN)))
+	 (EDITF1 FN (LIST (LIST 'R FROM TO))))))
+
+;; True if an element of X at any depth, or an atom after a dot, matches PAT
+(DEFUN EDCONTAINS (PAT X)
+  (DO ((X X (CDR X)))
+      ((NLISTP X)
+       (AND X
+	    (EQUAL PAT X)))
+    (AND (OR (EDMATCH PAT (CAR X))
+	     (EDCONTAINS PAT (CAR X)))
+	 (RETURN T))))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
 #+:clisp (defmacro save-image (file) `(ext:saveinitmem ,file))

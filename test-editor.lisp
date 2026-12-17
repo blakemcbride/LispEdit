@@ -1786,6 +1786,43 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '((E (EDITL (LIST (CEXPR)) '((1 X) (3 Y))) T) UNDO (N Z) OK) '(A (B C) D Z))
 
 ;;; ============================================================
+;;; 59. Matching and replacing from programs
+;;; ============================================================
+(format t "~%--- Matching and replacing from programs ---~%")
+
+(test-equal "EDIT4E" '(t nil t t nil)
+	    (list (edit4e '(a -- (&)) '(a b (c)))
+		  (edit4e '(a &) '(a b c))
+		  (edit4e 'ver$ "VERYLONG")
+		  (edit4e '(*any* a b) 'b)
+		  (edit4e nil '(a))))
+(test-equal "EDITFINDP" '(t t nil nil)
+	    (list (editfindp '(a (b c)) 'c)
+		  (editfindp '(a (b c)) '(b &))
+		  (editfindp '(a (b c)) 'd)
+		  (editfindp '(a (b c)) 'a)))
+(let ((x (list 'a (list 'b 'a) 'foo1)))
+  (test-equal "ESUBST" '((z (b z) foo1) t)
+	      (let ((y (esubst 'z 'a x))) (list y (eq x y))))
+  (test-equal "ESUBST with $" '(z (b z) fie1) (esubst 'fie$ 'foo$ x))
+  (test-equal "ESUBST with parts of names" '(z (b z) fxe1) (esubst 'x 'i x nil t))
+  (test-equal "ESUBST with parts of strings" '("a-b" c) (esubst "-" " " (list "a b" 'c) nil t))
+  (test-equal "ESUBST that finds nothing" (list (format nil "Q ?~%") 'EDITOR-ERROR)
+	      (let ((result nil))
+		(list (output-of #'(lambda ()
+				     (setq result (handler-case (esubst 'r 'q x t)
+						    (editor-error () 'EDITOR-ERROR)))))
+		      result))))
+(test-equal "ESUBST leaves nothing behind" nil *edlog*)
+(test-edits "UNDO of ESUBST in a command" '(A (B A))
+	    '((E (ESUBST 'X 'A (CEXPR)) T) UNDO (N Z) OK) '(A (B A) Z))
+(defun change-fn (x) (if x (list x 'old) 'none))
+(test-equal "CHANGENAME" '(change-fn (1 new))
+	    (list (changename 'change-fn 'old 'new) (change-fn 1)))
+(test-equal "CHANGENAME that finds nothing" nil (changename 'change-fn 'old 'new))
+(test-equal "CHANGENAME of an unknown function" nil (changename 'no-such-fn 'old 'new))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
