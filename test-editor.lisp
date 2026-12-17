@@ -1312,6 +1312,52 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    '(F P (MOVE 3 TO AFTER (BELOW COND)) OK) '(COND (A (P (Q1 1))) (Q1 2) (B)))
 
 ;;; ============================================================
+;;; 46. Elements given by a location
+;;; ============================================================
+(format t "~%--- Elements given by a location ---~%")
+
+(dolist (command '((BI 2 CONS) (BI X -1) (BI X Z) (BI -2 -1) (BI 2 3) (BI (CAR 1) 3)))
+  (test-edits (format nil "~S" command) '(LIST (CAR X) (SETQ Y (CONS W Z))) (list command 'OK) '(LIST ((CAR X) (SETQ Y (CONS W Z))))))
+(test-edits "(BI -n)" '(A B (C D) F G) '((BI -2) OK) '(A B (C D) (F) G))
+(test-batch-error "(BI n m) with a location before n" '(LIST (CAR X) (SETQ Y (CONS W Z))) '(BI 3 X))
+(test-batch-error "(BI n) with a location that does not exist" '(LIST (CAR X) (SETQ Y (CONS W Z))) '(BI Q))
+(test-edits "(BO x)" '(A B (C D E) F) '((BO D) OK) '(A B C D E F))
+(test-edits "(LI -n)" '(A B C D) '((LI -2) OK) '(A B (C D)))
+(test-edits "(LO x)" '(A (B C) D) '((LO C) OK) '(A B C))
+(test-edits "(RI x y)" '(A (B C D E) F) '((RI B C) OK) '(A (B C) D E F))
+(test-edits "(RI -n -m)" '(A (B C D E) F) '((RI -2 -3) OK) '(A (B C) D E F))
+(test-edits "(RO -n)" '(A (B) C D) '((RO -3) OK) '(A (B C D)))
+(test-batch-error "An atom that is the first element is not searched for" '(A B C) '(BI A B))
+(test-edits "The first element by number" '(A B C) '((BI 1 B) OK) '((A B) C))
+
+(test-edits "(NTH n)" '(A B C D) '((NTH 3) (1 X) OK) '(A B X D))
+(test-edits "(NTH -n)" '(A B C D) '((NTH -1) (1 X) OK) '(A B C X))
+(test-edits "(NTH x)" '(PROG LP (COND A) (SETQ UNFIND UF) (RETURN L)) '((NTH UF) (2 X) OK)
+	    '(PROG LP (COND A) (SETQ UNFIND UF) X))
+(test-edits "(NTH 1) does not move" '((A) B) '(1 (NTH 1) 0 (2 X) OK) '((A) X))
+(test-batch-error "(NTH n) past the end" '(A B C) '(NTH 4))
+(test-edits "SW" '(LIST (CONS (CAR X) (CAR Y)) (CONS (CDR X) (CDR Y))) '((SW 2 3) OK)
+	    '(LIST (CONS (CDR X) (CDR Y)) (CONS (CAR X) (CAR Y))))
+(test-edits "SW with locations" '(LIST (CONS (CAR X)) (CONS (CDR X))) '((SW CDR CAR) OK)
+	    '(LIST (CONS (CDR X)) (CONS (CAR X))))
+(test-edits "UNDO of SW" '(A B C) '((SW 1 3) UNDO OK) '(A B C))
+(test-batch-error "SW with one argument" '(A B C) '(SW 1))
+(test-equal "(P n) and (P n m)"
+	    (format nil "B~%(C (D (E)))~%(C (D #))~%(A B (C #))~%")
+	    (let ((x '(A B (C (D (E))))))
+	      (output-of #'(lambda ()
+			     (edits x '(P 2) '(P D 5) '(P -1) '(P 0))))))
+
+(test-edits "!0" '(A B C D) '((NTH 2) (NTH 2) !0 (1 X) OK) '(X B C D))
+(test-batch-error "!0 at the top level" '(A B) '!0)
+(test-edits "!NX" '(COND ((NULL (SETQ L (CDR L))) (ERR)) (T)) '(F CDR !NX (1 X) OK)
+	    '(COND ((NULL (SETQ L (CDR L))) (X)) (T)))
+(test-edits "!NX goes up even if there is a next" '(Z ((N1 (F1 (CAR L) (CADR L))) (GO LP)))
+	    '(F CAR !NX (1 X) OK) '(Z ((N1 (F1 (CAR L) (CADR L))) (X LP))))
+(test-batch-error "!NX at the end" '(A (B (C))) 2 2 '!NX)
+(test-batch-error "!NX at the top level" '(A B) '!NX)
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

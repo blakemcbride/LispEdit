@@ -61,6 +61,8 @@ Display:
         PP               PrettyPrint to level 2
         ?                Print to level 100
         ??               PrettyPrint to level 100
+	(P n)            Print the n'th element to level 2
+	(P n m)          Print the n'th element to level m.  If n is 0, cexpr.
 
 Positioning the cexpr:
  
@@ -72,6 +74,10 @@ Positioning the cexpr:
 	                 (descend to the next element one level above)
 	BK               previous expression
 	(NX n)  (BK n)   n times NX or BK
+	!NX              next expression after the list that cexpr is in, or
+	                 after the list around that, if it is the last one
+	!0               ascend to the next list, skipping tails (see UP)
+	(NTH n)          Go to the tail that starts with the n'th element
         UP               Ascend one level but only display elements to the
 	                 right of the original cexpr.  No effect if cexpr is
 	                 already such a tail.
@@ -211,7 +217,16 @@ Expression editing:
 	The 3'rd element (the prog expression of FII) is replaced by the one
 	stored in DEF.
 
+	(SW n m)         Exchanges the n'th and the m'th element.
+
 Parenthesis manipulation:
+
+	In these commands, and in NTH, SW and (P n), n and m may also be
+	negative to count from the end, or a location, meaning the element
+	that contains it.  If it is more than one command it must be a list.
+	Ex.: in (LIST (CAR X) (SETQ Y (CONS W Z))), (BI 2 CONS),
+	(BI X -1) and (BI X Z) are the same.  As with F, an atom that is
+	the first element itself is not found; use 1 for it.
 
         (BI n m)         Both In.  A left parenthesis is inserted before
                          the n'th element and a right parenthesis is
