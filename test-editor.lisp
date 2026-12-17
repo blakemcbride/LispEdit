@@ -644,6 +644,12 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "R does not look inside the replacement"
 	    '(A B . A) '((R A (A A)) OK) '((A A) B A A))
 
+(test-edits "R replaces a list" '(CONS (CAR) B) '((R (CAR) (CAR X)) OK)
+	    '(CONS (CAR X) B))
+(test-edits "R replaces a string" '(A ("s") C) '((R "s" "t") OK) '(A ("t") C))
+(test-batch-error "R without any occurrence" '(A B C) '(1 X) '(R Q Z))
+(test-batch-error "R does not match cexpr itself" '(A (B) C) 2 '(R (B) Z))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

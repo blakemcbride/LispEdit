@@ -283,18 +283,21 @@
   (RPLACD X B))
 
 ;; Replace OLD by NEW throughout the list S, destructively.  NIL only
-;; matches an element, not the end of a list.
+;; matches an element, not the end of a list.  Returns true if OLD was found.
 (DEFUN EDSUBST (NEW OLD S)
-  (DO ((S S (CDR S)))
-      ((NLISTP S))
-    (COND ((EQL OLD (CAR S))
-	   (RPLACA S NEW))
-	  (T (EDSUBST NEW OLD (CAR S))))
+  (DO ((S S (CDR S))
+       (FOUND NIL))
+      ((NLISTP S) FOUND)
+    (COND ((EQUAL OLD (CAR S))
+	   (RPLACA S NEW)
+	   (SETQ FOUND T))
+	  ((EDSUBST NEW OLD (CAR S))
+	   (SETQ FOUND T)))
     (COND ((AND (CDR S)
 		(NLISTP (CDR S))
-		(EQL OLD (CDR S)))
+		(EQUAL OLD (CDR S)))
 	   (RPLACD S NEW)
-	   (RETURN)))))
+	   (RETURN T)))))
 
 ;; EDSPLICE-OUT removes the cons cell CELL from the list PARENT.
 ;; Returns T on success, NIL on failure.
@@ -382,8 +385,9 @@
 		   EDCOM))
 	    (GO NEXT))
 	   (T (CASE (EDCOMNAME X)
-		(R (EDSUBST (CADR L)
-			    (CAR L) CL))
+		(R (COND ((NOT (EDSUBST (CADR L)
+					(CAR L) CL))
+			  (EDMSG "NOT FOUND"))))
 		(N (COND ((NLISTP CL)
 			  (GO EMPTY)))
 		   (NCONC CL L))

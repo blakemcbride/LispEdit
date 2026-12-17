@@ -77,6 +77,8 @@ Expression editing:
         (n e1 ...)       n >= 1 replaces the n'th expression by e1 ...
         (= e1 ...)       Replaces the entire current expression by e1 ...
         (R x y)          All occurrences of x are replaced by y in cexpr.
+	                 x may be any expression.  It is an error if
+	                 there are none.
         (MBD e1 ...)     Replace cexpr with e1 ... and allow * to represent
 	                 the original expression.
 	                 Ex.:  We have (PRINT X) and we want
