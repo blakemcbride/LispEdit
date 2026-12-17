@@ -434,6 +434,18 @@
 (test-edits "0 from a tail goes to the whole expression"
 	    '(A B C D) '(F C 0 (1 X) OK) '(X B C D))
 
+;; NIL elements
+(test-edits "(= x) on a NIL element" '(A NIL B) '(2 (= X) OK) '(A X B))
+(test-edits "NX onto a NIL element" '(A B NIL C) '(2 NX (= X) OK) '(A B X C))
+(test-edits "NX off a NIL element" '(A NIL C) '(2 NX (= X) OK) '(A NIL X))
+(test-edits "F NIL" '(A B NIL C) '(F NIL (1 X) OK) '(A B X C))
+(test-edits "F NIL in a sublist" '(A (B NIL C)) '(F NIL (1 X) OK) '(A (B X C)))
+(let* ((out (make-string-output-stream))
+       (*query-io* (make-two-way-stream (make-string-input-stream "") out)))
+  (edits '(A NIL B) 2 'P)
+  (test-equal "P of a NIL element" (format nil "NIL~%")
+	      (get-output-stream-string out)))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================
