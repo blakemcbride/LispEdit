@@ -58,7 +58,7 @@ The following commands are implemented.
 Display:
 
         P                Print to level 2
-        PP               PrettyPrint to level 2
+        PP               PrettyPrint all of it
         ?                Print to level 100
         ??               PrettyPrint to level 100
 	(P n)            Print the n'th element to level 2

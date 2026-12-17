@@ -1381,6 +1381,17 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "UNDO of EMBED" '(A (G X) B) '((EMBED G IN Q) UNDO OK) '(A (G X) B))
 
 ;;; ============================================================
+;;; 48. PP
+;;; ============================================================
+(format t "~%--- PP ---~%")
+
+(test-equal "PP prints everything" '(A (B (C (D (E F G)))))
+	    (let ((*print-level* 2)
+		  (*print-length* 2))
+	      (read-from-string
+	       (output-of #'(lambda () (edits '(A (B (C (D (E F G))))) 'PP))))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

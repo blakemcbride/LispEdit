@@ -521,7 +521,10 @@ their value can't be written to a file:~{ ~S~}"
 	  (T (EDFAIL "NO NEXT EXPRESSION")))))
 
 (DEFUN EDITPR (X PP DEPTH TAIL)
+  ;; If DEPTH is NIL, print everything
   (LET ((*PRINT-LEVEL* DEPTH)
+	(*PRINT-LENGTH* (AND DEPTH *PRINT-LENGTH*))
+	(*PRINT-LINES* (AND DEPTH *PRINT-LINES*))
 	(*PRINT-PRETTY* PP))
     (COND (TAIL
 	   (PRINC "--- " *QUERY-IO*)
@@ -1488,8 +1491,10 @@ their value can't be written to a file:~{ ~S~}"
 		((P PP ? ??)
 		 (EDITPR CL
 			 (MEMBER (EDCOMNAME X) '(PP ??))
-			 (COND ((MEMBER (EDCOMNAME X) '(P PP)) 2)
-			       (T 100))
+			 (CASE (EDCOMNAME X)
+			   (P 2)
+			   (PP NIL)
+			   (OTHERWISE 100))
 			 (EDTAILP))
 		 (EDPRINTED CHAIN))
 		(/ (EDJUMP (EDRETURN *EDUNFIND* CHAIN)))
