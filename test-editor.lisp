@@ -1678,6 +1678,28 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (edit-from-string '(A B) "(M ADDZ (N Z)) TTY ADDZ OK (M ADDZ) OK " "LISPEDIT"))
 
 ;;; ============================================================
+;;; 55. SWAP
+;;; ============================================================
+(format t "~%--- SWAP ---~%")
+
+(test-edits "SWAP"
+	    '(LIST (CONS (CDR X) (CDR Y)) (CONS (CAR X) (CAR Y))) '((SWAP CAR CDR) OK)
+	    '(LIST (CONS (CAR X) (CDR Y)) (CONS (CDR X) (CAR Y))))
+(test-edits "SWAP with lists" '(A (COND (B1 C1) D1) E1) '((SWAP (COND 2 1) -1) OK)
+	    '(A (COND (E1 C1) D1) B1))
+(test-edits "SWAP on different levels" '(A (B1 (C1 2)) D1) '((SWAP 1 C1) OK)
+	    '((C1 2) (B1 A) D1))
+(test-edits "SWAP atoms of the same name" '(X1 (Q1 X1) Z) '((SWAP 1 (Q1 1)) OK)
+	    '(Q1 (X1 X1) Z))
+(test-edits "SWAP keeps the position" '(A (B1 C1) D) '(2 (SWAP (! 1) (! 3)) (N X) OK)
+	    '(D (B1 C1 X) A))
+(test-batch-error "SWAP with a part" '(A (B1 (C1))) '(SWAP 2 C1))
+(test-batch-error "SWAP of a part with the whole" '(A (B1 (C1))) '(SWAP C1 2))
+(test-batch-error "SWAP with the top level" '(A (B1)) '(SWAP ! 2))
+(test-batch-error "SWAP with one location" '(A (B1)) '(SWAP 2))
+(test-edits "UNDO of SWAP" '(A (B1) C) '((SWAP 1 2) UNDO OK) '(A (B1) C))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

@@ -259,6 +259,9 @@ Expression editing:
 	stored in DEF.
 
 	(SW n m)         Exchanges the n'th and the m'th element.
+	(SWAP loc1 loc2) Exchanges the expressions at two locations.  A
+	                 location of more than one command must be a list.  Ex.:
+	                 (SWAP CAR CDR), (SWAP (COND 2 1) -1)
 
 Parenthesis manipulation:
 

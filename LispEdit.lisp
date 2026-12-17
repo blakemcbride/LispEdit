@@ -1193,6 +1193,36 @@ their value can't be written to a file:~{ ~S~}"
 		(LDIFF L KEY))
 	  CHAIN)))
 
+;; True if CHAIN leads into the element in CELL.
+(DEFUN EDINSIDEP (CHAIN CELL)
+  (SOME #'(LAMBDA (CL C)
+	    (AND (EQ C CELL)
+		 (NOT (EQ CL C))))	; a tail that only starts there
+	(CDAR CHAIN)
+	(CDDR CHAIN)))
+
+;; Exchange the expressions at two locations, each an atom or a list.
+(DEFUN EDSWAP (SPEC1 SPEC2 CHAIN)
+  (FLET ((LOCATE (SPEC)
+	   (COND ((NULL SPEC)
+		  (EDFAIL "ILLEGAL COMMAND")))
+	   (EDLOCATE-NEXT (COND ((CONSP SPEC) SPEC)
+				(T (LIST SPEC)))
+			  CHAIN)))
+    (LET* ((CHAIN1 (LOCATE SPEC1))
+	   (CHAIN2 (LOCATE SPEC2))
+	   (CELL1 (EDCHAINCELL CHAIN1))
+	   (CELL2 (EDCHAINCELL CHAIN2)))
+      (OR (AND CELL1 CELL2)
+	  (EDFAIL "ON TOP LEVEL"))
+      (AND (OR (EDINSIDEP CHAIN1 CELL2)
+	       (EDINSIDEP CHAIN2 CELL1))
+	   (EDFAIL "ONE OF THE EXPRESSIONS IS INSIDE THE OTHER"))
+      (LET ((X (CAR CELL1)))
+	(EDRPLACA CELL1 (CAR CELL2))
+	(EDRPLACA CELL2 X))
+      (EDVALID CHAIN))))
+
 ;; L is (location1 TO com . location2).  Location2 is as of before the move.
 (DEFUN EDMOVE (L CHAIN)
   (LET* ((KEY (EDKEYWORD '(TO) L))
@@ -1575,6 +1605,8 @@ their value can't be written to a file:~{ ~S~}"
 		    (SETQ TEMP (CAR A))
 		    (EDRPLACA A (CAR B))
 		    (EDRPLACA B TEMP))
+		(SWAP (SETQ NEW (EDSWAP (CAR L) (CADR L) CHAIN))
+		      (GO SETCHAIN))
 		(P (SETQ TEMP (CADR L))
 		   (COND ((NOT (OR (NULL TEMP)
 				   (AND (INTEGERP TEMP)
