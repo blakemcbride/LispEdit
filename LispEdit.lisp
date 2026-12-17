@@ -771,6 +771,16 @@ their value can't be written to a file:~{ ~S~}"
 	   (EDRPLACD S (COPY-TREE NEW))
 	   (RETURN T)))))
 
+;; Replace the first expression that matches OLD by NEW.  First look through the
+;; current expression of CHAIN, then after it, like F.  NIL if there is none.
+(DEFUN EDSUBST1 (NEW OLD CHAIN)
+  (LET ((FOUND (OR (EDFIND1ST2 OLD (CAAR CHAIN) (CAR CHAIN) (CDR CHAIN))
+		   (EDFIND1ST OLD (CAAR CHAIN) (CAR CHAIN) (CDR CHAIN) T))))
+    (COND (FOUND
+	   (EDRPLACA (CADR FOUND)
+		     (EDREPLACEMENT NEW OLD (CAAR FOUND)))
+	   T))))
+
 ;; EDSPLICE-OUT removes the cons cell CELL from the list PARENT.
 ;; Returns T on success, NIL on failure.
 (DEFUN EDSPLICE-OUT (CELL PARENT)
@@ -1487,6 +1497,8 @@ their value can't be written to a file:~{ ~S~}"
 		(R (COND ((NOT (EDSUBST (CADR L)
 					(CAR L) CL))
 			  (EDMSG "NOT FOUND"))))
+		(R1 (COND ((NOT (EDSUBST1 (CADR L) (CAR L) CHAIN))
+			   (EDMSG "NOT FOUND"))))
 		(N (COND ((NLISTP CL)
 			  (GO EMPTY)))
 		   (EDNCONC CL L))

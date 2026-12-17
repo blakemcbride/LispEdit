@@ -1700,6 +1700,23 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "UNDO of SWAP" '(A (B1) C) '((SWAP 1 2) UNDO OK) '(A (B1) C))
 
 ;;; ============================================================
+;;; 56. R1
+;;; ============================================================
+(format t "~%--- R1 ---~%")
+
+(test-edits "R1" '(A (B X) X) '((R1 X Y) OK) '(A (B Y) X))
+(test-edits "R1 of the first element" '(X X) '((R1 X Y) OK) '(Y X))
+(test-edits "R1 goes on after cexpr" '(X (B) (C X) X) '(2 (R1 X Y) (N Z) OK)
+	    '(X (B Z) (C Y) X))
+(test-edits "R1 from an atom" '(X B X) '(2 (R1 X Y) OK) '(X B Y))
+(test-edits "R1 with a pattern" '(Z (SETQ X 1) (SETQ X 2)) '((R1 (SETQ X &) (PRINT $)) OK)
+	    '(Z (PRINT (SETQ X 1)) (SETQ X 2)))
+(test-edits "R1 with $" '(FOO1 FOO2) '((R1 FOO$ FIE$) OK) '(FIE1 FOO2))
+(test-edits "R1 again" '(X X X) '((R1 X Y) (R1 X Z) OK) '(Y Z X))
+(test-batch-error "R1 does not look before cexpr" '(X (B) C) 2 '(R1 X Y))
+(test-edits "UNDO of R1" '(A (X)) '((R1 X Y) UNDO OK) '(A (X)))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
