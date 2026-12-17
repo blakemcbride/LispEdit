@@ -23,7 +23,8 @@ All code lives in the `LISPEDIT` package which shadows `DEFUN`, `DEFMACRO`, and 
 - **Custom `LOAD`**: Uses the custom `DEFUN`/`DEFMACRO` when loading files
 - **`EDITS`**: Core editor loop — a PROG-based state machine using GO for control flow. All editor commands are dispatched here
 - **`EDITF`/`EDITV`/`EDITP`**: Entry points for editing functions, variables, and property lists (macros wrapping `EDITS`)
-- **`MAKEFILE`**: Serializes all user-defined symbols back to a loadable text file
+- **`*DEFINITIONS*`**: Record of all top-level definitions (`EDDEF`), filled by `RECORD-DEFINITION` (from `DEFUN`/`DEFMACRO` and the macros in package `LISPEDIT-DEFINERS`) and by `LOAD`. The `LISPEDIT` package itself is not recorded
+- **`MAKEFILE`**: Writes a package (`DEFPACKAGE`, then its recorded definitions in order) to a loadable text file
 - **`SAVE-IMAGE`**: Platform-conditional macro for saving Lisp images (SBCL/CLISP/CCL)
 
 ## Key Conventions
@@ -38,12 +39,11 @@ All code lives in the `LISPEDIT` package which shadows `DEFUN`, `DEFMACRO`, and 
 
 ```lisp
 (load "LispEdit.lisp")
-(shadowing-import '(lispedit:defun lispedit:defmacro lispedit:load))
-(use-package :lispedit)
+(lispedit:use-lispedit)
 ```
 
-The `shadowing-import` must come first; without it `use-package` signals a name conflict with `COMMON-LISP`.
+The older way, a `shadowing-import` of `DEFUN`, `DEFMACRO` and `LOAD` followed by `use-package`, must keep working. So don't export more names that conflict with `COMMON-LISP` from `LISPEDIT`; put them in `LISPEDIT-DEFINERS`.
 
 ## Exported Symbols
 
-`DEFUN`, `DEFMACRO`, `EDITF`, `EDITV`, `EDITP`, `EDITS`, `LOAD`, `MAKEFILE`, `SAVE-IMAGE`, `CEXPR`, `FINDCALLERS`, `EDITCALLERS`, `EDIT4E`, `EDITFINDP`, `ESUBST`, `CHANGENAME`, `EDITE`, `EDITL`, `EDITFNS`
+`DEFUN`, `DEFMACRO`, `EDITF`, `EDITV`, `EDITP`, `EDITS`, `LOAD`, `MAKEFILE`, `SAVE-IMAGE`, `CEXPR`, `FINDCALLERS`, `EDITCALLERS`, `EDIT4E`, `EDITFINDP`, `ESUBST`, `CHANGENAME`, `EDITE`, `EDITL`, `EDITFNS`, `USE-LISPEDIT`, `DELDEF`

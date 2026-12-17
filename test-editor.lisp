@@ -1980,6 +1980,152 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	    (output-of #'(lambda () (edits '(a1) '(e `(b1 ,(+ 0 1)))))))
 
 ;;; ============================================================
+;;; 62. The record of definitions
+;;; ============================================================
+(format t "~%--- Record of definitions ---~%")
+
+(defparameter *record-file* "/tmp/lispedit-test-record.lisp")
+(defparameter *record-source* "
+(defpackage \"LISPEDIT-TEST-REC\" (:use \"COMMON-LISP\") (:nicknames \"LTR\")
+  (:shadow \"SEARCH\") (:import-from \"LISPEDIT\" \"EDITS\") (:export \"AREA\" \"PT\"))
+(in-package \"LISPEDIT-TEST-REC\")
+(defstruct pt \"A point\" (x 0) y)
+(defstruct (pt3 (:include pt) (:conc-name p3-) (:constructor new-pt3)) z)
+(defvar *start* (list 'computed (+ 1 2)) \"When started\")
+(defvar *origin* (make-pt :x 0 :y 0))
+(defvar *unbound*)
+(deftype small () '(integer 0 9))
+(declaim (inline zz-first))
+(defun zz-first (x) \"Doc\" (call-later x))
+(defun call-later (x) (list x *start*))
+(defgeneric area (s))
+(defclass shape () ((n :initarg :n :accessor shape-n)))
+(defmethod area ((s shape)) (shape-n s))
+(defmethod area ((s pt)) 'point)
+(defmethod area :around ((s pt)) (list (call-next-method)))
+(defmethod print-object ((s shape) stream) (write-string \"a shape\" stream))
+(define-condition oops (error) ((why :reader oops-why)))
+(progn (defun (setf zz-first) (new x) (setf (car x) new))
+       (eval-when (:compile-toplevel :load-toplevel :execute)
+         (defmacro aa-last (x) `(list ,x))))
+(defun search (x) (aa-last x))
+")
+
+(cl:defun write-record-file (text)
+  (with-open-file (s *record-file* :direction :output :if-exists :supersede)
+    (write-string text s)))
+(cl:defun record-file-text ()
+  (with-open-file (s *record-file*)
+    (with-output-to-string (out)
+      (loop for c = (read-char s nil) while c do (write-char c out)))))
+(cl:defun in-record (string)
+  "Evaluate what is in STRING in the test package."
+  (let ((*package* (find-package "LISPEDIT-TEST-REC")) (value nil) (start 0))
+    (loop
+      (multiple-value-bind (x end) (read-from-string string nil :eof :start start)
+	(when (eq x :eof) (return value))
+	(setq value (eval x) start end)))))
+(cl:defun saved-text ()
+  "The text of MAKEFILE, and its warning."
+  (let ((warning nil))
+    (handler-bind ((warning #'(lambda (c)
+				(setq warning (princ-to-string c))
+				(muffle-warning c))))
+      (makefile *record-file* "LISPEDIT-TEST-REC"))
+    (values (record-file-text) warning)))
+(cl:defun in-order (text &rest strings)
+  "True if STRINGS occur in TEXT in this order."
+  (let ((start 0))
+    (dolist (s strings t)
+      (let ((n (search s text :start2 start :test #'char-equal)))
+	(if n (setq start (+ n (length s))) (return (list 'missing s)))))))
+(cl:defun forget-record ()
+  (maphash #'(lambda (k d)
+	       (if (eq (eddef-package d) (find-package "LISPEDIT-TEST-REC"))
+		   (remhash k *definitions*)))
+	   *definitions*)
+  (delete-package "LISPEDIT-TEST-REC"))
+
+(write-record-file *record-source*)
+(load *record-file*)
+(multiple-value-bind (text warning) (saved-text)
+  (test-equal "Everything is saved" nil warning)
+  (test-equal "Definitions are written in their order" t
+	      (in-order text "DEFPACKAGE" "IN-PACKAGE" "(DEFSTRUCT PT " "PT3"
+			"*START*" "(+ 1 2)" "When started" "*ORIGIN*" "*UNBOUND*"
+			"DEFTYPE" "DECLAIM" "DEFUN ZZ-FIRST" "DEFUN CALL-LATER"
+			"DEFGENERIC" "DEFCLASS" "DEFMETHOD AREA" "DEFMETHOD AREA"
+			":AROUND" "PRINT-OBJECT" "DEFINE-CONDITION"
+			"(SETF ZZ-FIRST)" "DEFMACRO AA-LAST" "DEFUN SEARCH"))
+  ;; As in a new image
+  (forget-record)
+  (load *record-file*)
+  (test-equal "What was saved can be loaded"
+	      '(5 (:a (computed 3)) (point) "a shape" (7) 0 nil "When started")
+	      (in-record "(list (area (make-instance 'shape :n 5))
+                                (sublis '((a . :a) (computed . lispedit::computed)) (zz-first 'a))
+                                (sublis '((point . lispedit::point)) (area *origin*))
+                                (princ-to-string (make-instance 'shape))
+                                (search 7) (p3-x (new-pt3)) (boundp '*unbound*)
+                                (documentation '*start* 'variable))"))
+  (test-equal "The package is restored"
+	      '(:external ("LTR") t t)
+	      (list (nth-value 1 (find-symbol "AREA" "LISPEDIT-TEST-REC"))
+		    (package-nicknames "LISPEDIT-TEST-REC")
+		    (eq 'edits (find-symbol "EDITS" "LISPEDIT-TEST-REC"))
+		    (not (eq 'search (find-symbol "SEARCH" "LISPEDIT-TEST-REC")))))
+  (test-equal "Saving again gives the same text" t (equal text (saved-text)))
+  (load *record-file*)
+  (test-equal "Loading again does not change the order" t (equal text (saved-text))))
+
+(test-equal "Functions from the standard DEFUN can be edited" '(4 (call-later))
+	    (progn
+	      (in-record "(lispedit:editf call-later '(r list vector) 'lispedit::ok)")
+	      (list (length (concatenate 'list "abcd"))
+		    (mapcar #'(lambda (f) (intern (symbol-name f)))
+			    (findcallers (find-symbol "VECTOR" "CL") "LISPEDIT-TEST-REC")))))
+(test-equal "An edited function keeps its place" t
+	    (in-order (saved-text) "DEFUN ZZ-FIRST" "DEFUN CALL-LATER" "(VECTOR X" "DEFGENERIC"))
+(in-record "(setq *start* 17)")
+(test-equal "SETQ does not change a definition" t
+	    (in-order (saved-text) "*START*" "(+ 1 2)"))
+(in-record "(setq *start* (list 1 2)) (lispedit:editv *start* '(1 99) 'lispedit::ok)")
+(test-equal "EDITV does" t
+	    (in-order (saved-text) "(DEFVAR *START*" "(99 2)" "When started"))
+
+;; Definitions at the terminal
+(test-equal "USE-LISPEDIT" t
+	    (progn (make-package "LISPEDIT-TEST-REC-2" :use '("COMMON-LISP"))
+		   (use-lispedit "LISPEDIT-TEST-REC-2")))
+(let ((*package* (find-package "LISPEDIT-TEST-REC-2")))
+  (cl:flet ((ev (s) (eval (read-from-string s))))
+    (test-equal "Definers return the name" "PP"
+		(symbol-name (ev "(defstruct (pp) a)")))
+    (ev "(defun early (x) x)")
+    (ev "(defun other (x) x)")
+    (ev "(defvar *v* 1)")
+    (ev "(defmacro helper (x) (help x))")
+    (ev "(defun help (x) (list '+ x '*v*))")
+    (ev "(editf early '(3 (helper x)) 'lispedit::ok)")
+    (makefile *record-file*)
+    (test-equal "What a changed function needs is put before it" t
+		(in-order (record-file-text) "DEFSTRUCT (PP)" "DEFMACRO HELPER"
+			  "DEFUN EARLY" "DEFUN OTHER" "DEFVAR *V*" "DEFUN HELP "))
+    (ev "(defmacro helper (x) (help (help x)))")
+    (makefile *record-file*)
+    (test-equal "And what a changed macro needs" t
+		(in-order (record-file-text) "DEFUN HELP " "DEFMACRO HELPER"
+			  "DEFUN EARLY" "DEFUN OTHER"))
+    (test-equal "DELDEF" '("OTHER" nil nil)
+		(list (symbol-name (ev "(deldef 'other)"))
+		      (ev "(fboundp 'other)")
+		      (ev "(deldef 'other)")))
+    (makefile *record-file*)
+    (test-equal "A forgotten definition is not written" nil
+		(search "OTHER" (record-file-text)))))
+(delete-file *record-file*)
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

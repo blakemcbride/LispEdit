@@ -34,7 +34,16 @@
 	   "CHANGENAME"
 	   "EDITE"
 	   "EDITL"
-	   "EDITFNS"))
+	   "EDITFNS"
+	   "USE-LISPEDIT"
+	   "DELDEF"))
+
+;; DEFVAR, DEFSTRUCT and so on that record what they define.  They are in a
+;; package of their own so that (USE-PACKAGE "LISPEDIT") has no more name
+;; conflicts than DEFUN, DEFMACRO and LOAD.  See USE-LISPEDIT.
+(CL:DEFPACKAGE "LISPEDIT-DEFINERS"
+  (:USE))
+
 (IN-PACKAGE "LISPEDIT")
 
 (DEFPARAMETER *PACKAGE-SPECIAL* '(
@@ -45,6 +54,9 @@
 				   '(MACRO (&REST ARGS)
 				     `(PROGN (COMMON-LISP:DEFMACRO ,(CAR ARGS) ,(CADR ARGS) ,@(CDDR ARGS))
 					     (SETF (GET ',(CAR ARGS) 'FNCELL) '(MACRO ,@(CDR ARGS)))
+					     ;; Not defined yet while this file is loaded
+					     (AND (FBOUNDP 'RECORD-DEFINITION)
+						  (FUNCALL 'RECORD-DEFINITION '(DEFMACRO ,@ARGS)))
 					     ',(CAR ARGS))))
 				  (LET ((FUN (GET 'DEFMACRO 'FNCELL)))
 				    (EVAL `(COMMON-LISP:DEFMACRO DEFMACRO ,@(CDR FUN))))
@@ -64,31 +76,10 @@
 		   `(GET ',(CADAR ARGS) 'SETF-FNCELL))
 		  (T `(GET ',(CAR ARGS) 'FNCELL)))
 	   '(LAMBDA ,@(CDR ARGS)))
+     ;; Not defined yet while this file is loaded
+     (AND (FBOUNDP 'RECORD-DEFINITION)
+	  (FUNCALL 'RECORD-DEFINITION '(DEFUN ,@ARGS)))
      ',(CAR ARGS)))
-
-;; Like COMMON-LISP:LOAD, but only for source files.
-(DEFUN LOAD (FNAME &KEY VERBOSE PRINT (IF-DOES-NOT-EXIST :ERROR)
-		   (EXTERNAL-FORMAT :DEFAULT))
-  (WITH-OPEN-FILE (S FNAME :DIRECTION :INPUT
-		     :IF-DOES-NOT-EXIST (AND IF-DOES-NOT-EXIST :ERROR)
-		     :EXTERNAL-FORMAT EXTERNAL-FORMAT)
-    (PROG (EXP VALUE
-	   ;; IN-PACKAGE in the file must not have any effect afterwards
-	   (*PACKAGE* *PACKAGE*)
-	   (*READTABLE* *READTABLE*))
-     (OR S
-	 (RETURN NIL))
-     (AND VERBOSE
-	  (FORMAT T "~&;; Loading ~A~%" FNAME))
-     LOOP
-     ;; S itself can't occur in the file
-     (SETQ EXP (READ S NIL S))
-     (AND (EQ EXP S)
-	  (RETURN T))
-     (SETQ VALUE (EVAL EXP))
-     (AND PRINT
-	  (FORMAT T "~&~S~%" VALUE))
-     (GO LOOP))))
 
 (DEFUN IS-FUNCTION (SYMBOL)
    (AND (FBOUNDP SYMBOL)
@@ -152,66 +143,6 @@
 		 (LIST `(EDDEFINE '(,SYM ,@(CADR A)))))
 	    (AND L
 		 (LIST `(EDDEFINE '((,SYM) ,@L)))))))
-
-;; All of the text is produced before the file is opened, so that an error
-;; can't damage an existing file.
-(DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
-  (LET* ((PKG (FIND-PACKAGE PKG))
-	 ;; The package setup is only for this package.  It would break others.
-	 (SPECIAL-FORMS (AND (EQ PKG (FIND-PACKAGE "LISPEDIT"))
-			     *PACKAGE-SPECIAL*))
-	 VARS MACROS FNS SETF-FNS COMMANDS TEXT NOT-SAVED)
-    (DO-ALL-SYMBOLS (SYM)
-      ;; Edit commands may also have the name of something in COMMON-LISP
-      (WHEN (AND (OR (GET SYM 'DEEDITA)
-		     (GET SYM 'DEEDITL))
-		 (MEMBER (SYMBOL-PACKAGE SYM)
-			 (LIST PKG (FIND-PACKAGE "COMMON-LISP"))))
-	(PUSHNEW SYM COMMANDS))
-      (WHEN (EQ PKG (SYMBOL-PACKAGE SYM))
-	(AND (BOUNDP SYM)
-	     (NOT (EQ SYM '*PACKAGE-SPECIAL*))
-	     (PUSHNEW SYM VARS))
-	(AND (IS-MACRO SYM)
-	     (PUSHNEW SYM MACROS))
-	(AND (IS-FUNCTION SYM)
-	     (PUSHNEW SYM FNS))
-	(AND (FBOUNDP (LIST 'SETF SYM))
-	     (PUSHNEW SYM SETF-FNS))))
-    (FLET ((ADD (SYM FORM CIRCLE)
-	     (LET ((FT (AND FORM (FORM-TEXT FORM CIRCLE))))
-	       (COND (FT (PUSH FT TEXT))
-		     (T (PUSH SYM NOT-SAVED))))))
-      (MAPC #'(LAMBDA (X) (ADD '*PACKAGE-SPECIAL* X NIL))
-	    SPECIAL-FORMS)
-      (DOLIST (SYM VARS)
-	(ADD SYM
-	     (COND ((CONSTANTP SYM)
-		    `(OR (BOUNDP ',SYM)
-			 (DEFCONSTANT ,SYM ',(SYMBOL-VALUE SYM))))
-		   (T `(DEFPARAMETER ,SYM ',(SYMBOL-VALUE SYM))))
-	     T))
-      (DOLIST (SYM MACROS)
-	(ADD SYM (SOURCE-FORM SYM 'MACRO) NIL))
-      (DOLIST (SYM FNS)
-	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL))
-      (DOLIST (SYM SETF-FNS)
-	(ADD (LIST 'SETF SYM) (SOURCE-FORM SYM 'SETF) NIL))
-      (DOLIST (SYM COMMANDS)
-	(DOLIST (FORM (COMMAND-FORMS SYM))
-	  (ADD (LIST 'M SYM) FORM NIL)))
-      (AND SPECIAL-FORMS
-	   (ADD '*PACKAGE-SPECIAL*
-		`(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*)
-		NIL)))
-    (WITH-OPEN-FILE (S FNAME :DIRECTION :OUTPUT :IF-EXISTS :SUPERSEDE :IF-DOES-NOT-EXIST :CREATE)
-      (DOLIST (FT (REVERSE TEXT))
-	(WRITE-STRING FT S)))
-    (AND NOT-SAVED
-	 (WARN "MAKEFILE did not save these, because their source is not known or ~
-their value can't be written to a file:~{ ~S~}"
-	       (REVERSE NOT-SAVED)))
-    FNAME))
 
 ;; Return the tail of L that starts with its N'th element (from 1), or
 ;; NIL if there is no such element.  L may be an atom.
@@ -541,6 +472,8 @@ their value can't be written to a file:~{ ~S~}"
       (CASE EXIT-TYPE
 	(OK (REMPROP ',A 'VALUE-EDIT-SAVE)
 	    (EDREMEMBER ',A 'VALUE-EDIT-SAVE STATE)
+	    (OR (EQUAL ,A VAL)
+		(RECORD-VALUE ',A VAL))
 	    (SETQ ,A VAL))
 	(SAVE (SETF (GET ',A 'VALUE-EDIT-SAVE)
 		    (CONS (COPY-TREE ,A) STATE))))
@@ -2281,6 +2214,529 @@ their value can't be written to a file:~{ ~S~}"
   (EDITFNS1 (FINDCALLERS ATOMS PKG)
 	    (OR COMS
 		`((LPQ (F ,(ANY-OF ATOMS) N) P TTY)))))
+
+;;; The record of definitions, from which MAKEFILE writes the text form of a
+;;; package.
+
+;; What defines something, and the kind of it.  Two definitions of the same
+;; kind and name replace each other.  DEFUN and DEFMACRO are only for LOAD,
+;; because LISPEDIT has its own.
+(DEFPARAMETER *DEFINERS*
+  '((DEFUN . FUNCTION)
+    (DEFMACRO . FUNCTION)
+    (DEFGENERIC . FUNCTION)
+    (DEFMETHOD . METHOD)
+    (DEFVAR . VARIABLE)
+    (DEFPARAMETER . VARIABLE)
+    (DEFCONSTANT . VARIABLE)
+    (DEFINE-SYMBOL-MACRO . VARIABLE)
+    (DEFSTRUCT . TYPE)
+    (DEFCLASS . TYPE)
+    (DEFINE-CONDITION . TYPE)
+    (DEFTYPE . TYPE)
+    (DEFSETF . SETF)
+    (DEFINE-SETF-EXPANDER . SETF)
+    (DEFINE-MODIFY-MACRO . FUNCTION)
+    (DEFINE-COMPILER-MACRO . COMPILER-MACRO)
+    (DEFINE-METHOD-COMBINATION . METHOD-COMBINATION)
+    (DECLAIM . DECLAIM)))
+
+;; FIRST is the number of the first definition, and LAST that of the latest
+;; one that changed it.
+(COMMON-LISP:DEFSTRUCT EDDEF KIND NAME PACKAGE FORM FIRST LAST)
+
+(DEFVAR *DEFINITIONS* (MAKE-HASH-TABLE :TEST 'EQUAL))
+(DEFVAR *DEFINITION-COUNT* 0)
+
+;; The kind of what the form X defines, or NIL.  The name of the definer
+;; counts, not its package.
+(DEFUN DEFINER-KIND (X)
+  (AND (CONSP X)
+       (SYMBOLP (CAR X))
+       (CDR (ASSOC (CAR X) *DEFINERS* :TEST #'STRING=))))
+
+(DEFUN DEFINED-NAME (FORM)
+  (COND ((EQ (DEFINER-KIND FORM) 'DECLAIM) NIL)
+	((AND (STRING= (CAR FORM) 'DEFSTRUCT)
+	      (CONSP (CADR FORM)))
+	 (CAADR FORM))
+	(T (CADR FORM))))
+
+;; The qualifiers and specializers of the DEFMETHOD form FORM
+(DEFUN METHOD-KEY (FORM)
+  (DO ((L (CDDR FORM) (CDR L))
+       (QUALIFIERS NIL (CONS (CAR L) QUALIFIERS)))
+      ((LISTP (CAR L))
+       (LIST QUALIFIERS
+	     (MAPCAR #'(LAMBDA (P)
+			 (COND ((CONSP P) (CADR P))
+			       (T T)))
+		     (LDIFF (CAR L)
+			    (MEMBER-IF #'(LAMBDA (P)
+					   (MEMBER P LAMBDA-LIST-KEYWORDS))
+				       (CAR L))))))))
+
+(DEFUN DEFINITION-KEY (FORM)
+  (LET ((KIND (DEFINER-KIND FORM)))
+    (CASE KIND
+      (DECLAIM (LIST KIND (CDR FORM)))
+      (METHOD (LIST* KIND (CADR FORM) (METHOD-KEY FORM)))
+      (T (LIST KIND (DEFINED-NAME FORM))))))
+
+;; The package with which a definition is saved.  That is the home of its name,
+;; but a method often belongs to a function from elsewhere.
+(DEFUN DEFINITION-PACKAGE (KIND NAME)
+  (LET ((HOME (AND (NOT (MEMBER KIND '(METHOD DECLAIM)))
+		   (SYMBOL-PACKAGE (COND ((CONSP NAME) (CADR NAME))
+					 (T NAME))))))
+    (COND ((OR (NULL HOME)
+	       (EQ HOME (FIND-PACKAGE "COMMON-LISP")))
+	   *PACKAGE*)
+	  (T HOME))))
+
+;; Record the form FORM, which has been evaluated.  A new definition of
+;; something keeps its place.  The editor itself is not recorded.
+(DEFUN RECORD-DEFINITION (FORM)
+  (LET* ((KIND (DEFINER-KIND FORM))
+	 (NAME (DEFINED-NAME FORM))
+	 (KEY (DEFINITION-KEY FORM))
+	 (OLD (GETHASH KEY *DEFINITIONS*))
+	 (PKG (DEFINITION-PACKAGE KIND NAME)))
+    (COND ((EQ PKG (FIND-PACKAGE "LISPEDIT")))
+	  ((NULL OLD)
+	   (INCF *DEFINITION-COUNT*)
+	   (SETF (GETHASH KEY *DEFINITIONS*)
+		 (MAKE-EDDEF :KIND KIND :NAME NAME :PACKAGE PKG :FORM FORM
+			     :FIRST *DEFINITION-COUNT*
+			     :LAST *DEFINITION-COUNT*)))
+	  ((NOT (AND (STRING= (CAR FORM) (CAR (EDDEF-FORM OLD)))
+		     (EQUAL (EDIN (CDR FORM)) (EDIN (CDR (EDDEF-FORM OLD))))))
+	   (SETF (EDDEF-FORM OLD) FORM
+		 (EDDEF-LAST OLD) (INCF *DEFINITION-COUNT*))))
+    ;; The source of a function that is now something else
+    (AND (EQ KIND 'FUNCTION)
+	 (SYMBOLP NAME)
+	 (NOT (MEMBER (CAR FORM) '(DEFUN DEFMACRO) :TEST #'STRING=))
+	 (REMPROP NAME 'FNCELL))
+    NAME))
+
+;; True if SYM is a symbol of COMMON-LISP.  It may have another home package,
+;; such as CLOS in CLISP.
+(DEFUN STANDARDP (SYM)
+  (EQ SYM (FIND-SYMBOL (SYMBOL-NAME SYM) "COMMON-LISP")))
+
+;; Record what the form X defined, if it used the standard definers.  Ours
+;; have already done it.
+(DEFUN RECORD-STANDARD (X)
+  (COND ((NLISTP X))
+	((EQ (CAR X) 'PROGN)
+	 (MAPC #'RECORD-STANDARD (CDR X)))
+	((EQ (CAR X) 'EVAL-WHEN)
+	 (AND (INTERSECTION '(:EXECUTE EVAL) (CADR X))
+	      (MAPC #'RECORD-STANDARD (CDDR X))))
+	((AND (DEFINER-KIND X)
+	      (STANDARDP (CAR X)))
+	 (LET ((NAME (CADR X)))
+	   (CASE (CAR X)
+	     (COMMON-LISP:DEFUN
+	      (COND ((CONSP NAME)
+		     (SETF (GET (CADR NAME) 'SETF-FNCELL) (CONS 'LAMBDA (CDDR X))))
+		    (T (SETF (GET NAME 'FNCELL) (CONS 'LAMBDA (CDDR X))))))
+	     (COMMON-LISP:DEFMACRO
+	      (SETF (GET NAME 'FNCELL) (CONS 'MACRO (CDDR X))))))
+	 (RECORD-DEFINITION X)))
+  NIL)
+
+;; The variable SYM was given the value VAL with EDITV, so that is now its
+;; definition.
+(DEFUN RECORD-VALUE (SYM VAL)
+  (LET* ((OLD (GETHASH (LIST 'VARIABLE SYM) *DEFINITIONS*))
+	 (FORM (AND OLD (EDDEF-FORM OLD))))
+    (AND OLD
+	 (RECORD-DEFINITION
+	  (LIST* (CAR FORM) SYM (LIST 'QUOTE (EDCOPY VAL)) (CDDDR FORM))))))
+
+;; Like COMMON-LISP:LOAD, but only for source files.  Definitions are recorded
+;; even if the file uses the standard DEFUN, DEFVAR and so on.
+(DEFUN LOAD (FNAME &KEY VERBOSE PRINT (IF-DOES-NOT-EXIST :ERROR)
+		   (EXTERNAL-FORMAT :DEFAULT))
+  (WITH-OPEN-FILE (S FNAME :DIRECTION :INPUT
+		     :IF-DOES-NOT-EXIST (AND IF-DOES-NOT-EXIST :ERROR)
+		     :EXTERNAL-FORMAT EXTERNAL-FORMAT)
+    (PROG (EXP VALUE
+	   ;; IN-PACKAGE in the file must not have any effect afterwards
+	   (*PACKAGE* *PACKAGE*)
+	   (*READTABLE* *READTABLE*))
+     (OR S
+	 (RETURN NIL))
+     (AND VERBOSE
+	  (FORMAT T "~&;; Loading ~A~%" FNAME))
+     LOOP
+     ;; S itself can't occur in the file
+     (SETQ EXP (READ S NIL S))
+     (AND (EQ EXP S)
+	  (RETURN T))
+     (SETQ VALUE (EVAL EXP))
+     (RECORD-STANDARD EXP)
+     (AND PRINT
+	  (FORMAT T "~&~S~%" VALUE))
+     (GO LOOP))))
+
+;; The macros in LISPEDIT-DEFINERS
+(DOLIST (D *DEFINERS*)
+  (LET ((STANDARD (CAR D)))
+    (OR (MEMBER STANDARD '(DEFUN DEFMACRO))
+	(LET ((OURS (INTERN (SYMBOL-NAME STANDARD) "LISPEDIT-DEFINERS")))
+	  (EXPORT OURS "LISPEDIT-DEFINERS")
+	  (SETF (MACRO-FUNCTION OURS)
+		(LET ((STANDARD STANDARD))
+		  #'(LAMBDA (FORM ENV)
+		      (DECLARE (IGNORE ENV))
+		      (LET ((X (CONS STANDARD (CDR FORM))))
+			`(PROGN ,X
+				(RECORD-DEFINITION ',X))))))))))
+
+;; Make the editor available in the package PKG, with all of the definers that
+;; record what they define in place of the standard ones.
+(DEFUN USE-LISPEDIT (&OPTIONAL (PKG *PACKAGE*))
+  (LET ((SYMS (LIST 'DEFUN 'DEFMACRO 'LOAD)))
+    (DO-EXTERNAL-SYMBOLS (SYM "LISPEDIT-DEFINERS")
+      (PUSH SYM SYMS))
+    (SHADOWING-IMPORT SYMS PKG)
+    (USE-PACKAGE "LISPEDIT" PKG)))
+
+;; Forget all definitions of NAME, so that MAKEFILE does not write them.  A
+;; function or variable is also made undefined.  Returns NAME, or NIL if
+;; there are none.
+(DEFUN DELDEF (NAME)
+  (LET ((FOUND NIL))
+    (MAPHASH #'(LAMBDA (KEY D)
+		 (AND (EQUAL NAME (EDDEF-NAME D))
+		      (NOT (EQ (EDDEF-KIND D) 'DECLAIM))
+		      (PUSH (CONS KEY (EDDEF-KIND D)) FOUND)))
+	     *DEFINITIONS*)
+    (DOLIST (F FOUND)
+      (REMHASH (CAR F) *DEFINITIONS*)
+      (CASE (CDR F)
+	(FUNCTION
+	 (MULTIPLE-VALUE-BIND (SYM FNCELL)
+	     (FUNCTION-PLACE NAME)
+	   (REMPROP SYM FNCELL))
+	 (FMAKUNBOUND NAME))
+	(VARIABLE
+	 (OR (CONSTANTP NAME)
+	     (MAKUNBOUND NAME)))))
+    (AND FOUND NAME)))
+
+;; The symbol to write for the definer STANDARD in the package PKG: what the
+;; name means there, if that is one of ours or the standard one.
+(DEFUN DEFINER-IN (STANDARD PKG)
+  (LET ((SYM (FIND-SYMBOL (SYMBOL-NAME STANDARD) PKG)))
+    (COND ((AND SYM
+		(OR (STANDARDP SYM)
+		    (MEMBER (SYMBOL-PACKAGE SYM)
+			    (MAPCAR #'FIND-PACKAGE
+				    '("LISPEDIT" "LISPEDIT-DEFINERS")))))
+	   SYM)
+	  (T STANDARD))))
+
+;; The form to write for the definition D, or NIL if it does not exist any more
+(DEFUN DEFINITION-FORM (D)
+  (LET* ((NAME (EDDEF-NAME D))
+	 (FORM (EDDEF-FORM D))
+	 (SYM (COND ((CONSP NAME) (CADR NAME))
+		    (T NAME))))
+    (CASE (EDDEF-KIND D)
+      (FUNCTION
+       (COND ((NOT (FBOUNDP NAME))
+	      (SETQ FORM NIL))
+	     ((MEMBER (CAR FORM) '(DEFUN DEFMACRO) :TEST #'STRING=)
+	      ;; The property list has the latest source
+	      (SETQ FORM (OR (SOURCE-FORM SYM (COND ((CONSP NAME) 'SETF)
+						    ((IS-MACRO SYM) 'MACRO)
+						    (T 'LAMBDA)))
+			     FORM)))))
+      (METHOD
+       (OR (AND (FBOUNDP NAME)
+		(TYPEP (FDEFINITION NAME) 'GENERIC-FUNCTION))
+	   (SETQ FORM NIL))))
+    (AND FORM
+	 (CONS (DEFINER-IN (CAR FORM) (EDDEF-PACKAGE D))
+	       (CDR FORM)))))
+
+;; All symbols in X
+(DEFUN SYMBOLS-IN (X)
+  (LET ((SEEN (MAKE-HASH-TABLE :TEST 'EQ))
+	(CELLS (MAKE-HASH-TABLE :TEST 'EQ))
+	(SYMS NIL))
+    (LABELS ((WALK (X)
+	       (LOOP
+		 (COND ((CONSP X)
+			(AND (GETHASH X CELLS)
+			     (RETURN))
+			(SETF (GETHASH X CELLS) T)
+			(WALK (CAR X))
+			(SETQ X (CDR X)))
+		       (T (AND X
+			       (SYMBOLP X)
+			       (NOT (GETHASH X SEEN))
+			       (SETF (GETHASH X SEEN) T)
+			       (PUSH X SYMS))
+			  (RETURN))))))
+      (WALK X))
+    (NREVERSE SYMS)))
+
+;; The definitions of the package PKG in the order in which to write them.
+;; That is the order in which they were first made.  But if one was changed
+;; after others that come later were made, it may need these to be loaded, so
+;; those that occur in it are put before it.  Functions are needed only by
+;; what runs during loading, so not by other functions.
+(DEFUN ORDERED-DEFINITIONS (PKG)
+  (LET ((DONE (MAKE-HASH-TABLE :TEST 'EQ))
+	(ALL NIL)
+	(RESULT NIL))
+    (MAPHASH #'(LAMBDA (KEY D)
+		 (DECLARE (IGNORE KEY))
+		 (AND (EQ PKG (EDDEF-PACKAGE D))
+		      (PUSH D ALL)))
+	     *DEFINITIONS*)
+    (LABELS ((PLAINP (D)
+	       (AND (MEMBER (EDDEF-KIND D) '(FUNCTION METHOD))
+		    (NOT (STRING= (CAR (EDDEF-FORM D)) 'DEFMACRO))))
+	     (VISIT (D RUNS)
+	       (COND ((NOT (GETHASH D DONE))
+		      (SETF (GETHASH D DONE) T)
+		      (LET ((RUNS (OR RUNS (NOT (PLAINP D)))))
+			(DOLIST (SYM (SYMBOLS-IN (EDIN (CDR (DEFINITION-FORM D)))))
+			  (DOLIST (KIND '(TYPE VARIABLE FUNCTION))
+			    (LET ((N (GETHASH (LIST KIND SYM) *DEFINITIONS*)))
+			      (AND N
+				   (EQ PKG (EDDEF-PACKAGE N))
+				   (< (EDDEF-FIRST D) (EDDEF-FIRST N) (EDDEF-LAST D))
+				   (OR RUNS (NOT (PLAINP N)))
+				   (VISIT N RUNS))))))
+		      (PUSH D RESULT)))))
+      (DOLIST (D (SORT ALL #'< :KEY #'EDDEF-FIRST))
+	(VISIT D NIL)))
+    (NREVERSE RESULT)))
+
+;; Call FUNCTION with the names of the functions made by the DEFSTRUCT D
+(DEFUN STRUCT-FUNCTIONS (D FUNCTION)
+  (LET* ((NAME (EDDEF-NAME D))
+	 (SPEC (CADR (EDDEF-FORM D)))
+	 (OPTIONS (MAPCAR #'(LAMBDA (O)
+			      (COND ((CONSP O) O)
+				    (T (LIST O))))
+			  (AND (CONSP SPEC) (CDR SPEC))))
+	 (CONC (ASSOC :CONC-NAME OPTIONS))
+	 (PREFIX (COND (CONC (STRING (OR (CADR CONC) "")))
+		       (T (FORMAT NIL "~A-" NAME)))))
+    (LABELS ((ADD (&REST PARTS)
+	       (LET ((SYM (FIND-SYMBOL (APPLY #'CONCATENATE 'STRING
+					      (MAPCAR #'STRING PARTS))
+				       (EDDEF-PACKAGE D))))
+		 (COND (SYM (FUNCALL FUNCTION SYM)
+			    (FUNCALL FUNCTION (LIST 'SETF SYM))))))
+	     (SLOTS (D)
+	       (LET* ((FORM (EDDEF-FORM D))
+		      (INCLUDE (AND (CONSP (CADR FORM))
+				    (FIND-IF #'(LAMBDA (O)
+						 (AND (CONSP O)
+						      (EQ (CAR O) :INCLUDE)))
+					     (CDADR FORM))))
+		      (PARENT (AND INCLUDE
+				   (GETHASH (LIST 'TYPE (CADR INCLUDE))
+					    *DEFINITIONS*))))
+		 (AND PARENT (SLOTS PARENT))
+		 (DOLIST (SLOT (CDDR FORM))
+		   (OR (STRINGP SLOT)
+		       (ADD PREFIX (COND ((CONSP SLOT) (CAR SLOT))
+					 (T SLOT))))))))
+      (ADD "MAKE-" NAME)
+      (ADD "COPY-" NAME)
+      (ADD NAME "-P")
+      (DOLIST (O OPTIONS)
+	(AND (MEMBER (CAR O) '(:CONSTRUCTOR :COPIER :PREDICATE))
+	     (CADR O)
+	     (ADD (CADR O))))
+      (SLOTS D))))
+
+;; The names of the functions that the definition D makes besides its own
+(DEFUN IMPLIED-FUNCTIONS (D)
+  (LET ((FORM (EDDEF-FORM D))
+	(NAME (EDDEF-NAME D))
+	(FNS NIL))
+    (COND ((EQ (EDDEF-KIND D) 'METHOD)
+	   (PUSH NAME FNS))
+	  ((MEMBER (CAR FORM) '(DEFCLASS DEFINE-CONDITION) :TEST #'STRING=)
+	   (DOLIST (SLOT (CADDDR FORM))
+	     (AND (CONSP SLOT)
+		  (DO ((L (CDR SLOT) (CDDR L)))
+		      ((NULL L))
+		    (CASE (CAR L)
+		      ((:READER :WRITER) (PUSH (CADR L) FNS))
+		      (:ACCESSOR (PUSH (CADR L) FNS)
+				 (PUSH (LIST 'SETF (CADR L)) FNS)))))))
+	  ((STRING= (CAR FORM) 'DEFSTRUCT)
+	   (STRUCT-FUNCTIONS D #'(LAMBDA (FN) (PUSH FN FNS)))))
+    FNS))
+
+;; The names of the symbols in SYMS, in order
+(DEFUN SORTED-NAMES (SYMS)
+  (SORT (MAPCAR #'SYMBOL-NAME SYMS) #'STRING<))
+
+;; The local nicknames of the package PKG, if this Lisp has them
+(DEFUN LOCAL-NICKNAMES (PKG)
+  (DOLIST (P '("SB-EXT" "CCL" "EXT"))
+    (LET ((FN (AND (FIND-PACKAGE P)
+		   (FIND-SYMBOL "PACKAGE-LOCAL-NICKNAMES" P))))
+      (AND FN
+	   (FBOUNDP FN)
+	   (RETURN (MAPCAR #'(LAMBDA (X)
+			       (LIST (STRING (CAR X))
+				     (PACKAGE-NAME (CDR X))))
+			   (FUNCALL FN PKG)))))))
+
+;; Return a DEFPACKAGE form for PKG as it is now
+(DEFUN PACKAGE-FORM (PKG)
+  (LET ((SHADOWING (PACKAGE-SHADOWING-SYMBOLS PKG))
+	(SHADOW NIL)
+	(IMPORTS NIL)			; ((option package) . symbols) ...
+	(EXPORTS NIL))
+    (FLET ((IMPORT-FROM (OPTION SYM)
+	     (LET* ((KEY (LIST OPTION (PACKAGE-NAME (SYMBOL-PACKAGE SYM))))
+		    (GROUP (ASSOC KEY IMPORTS :TEST #'EQUAL)))
+	       (COND (GROUP (PUSHNEW SYM (CDR GROUP)))
+		     (T (PUSH (LIST KEY SYM) IMPORTS))))))
+      (DO-SYMBOLS (SYM PKG)
+	(MULTIPLE-VALUE-BIND (FOUND STATUS)
+	    (FIND-SYMBOL (SYMBOL-NAME SYM) PKG)
+	  (DECLARE (IGNORE FOUND))
+	  (AND (EQ STATUS :EXTERNAL)
+	       (PUSHNEW SYM EXPORTS))
+	  (COND ((MEMBER SYM SHADOWING)
+		 (COND ((MEMBER (SYMBOL-PACKAGE SYM) (LIST PKG NIL))
+			(PUSHNEW SYM SHADOW))
+		       (T (IMPORT-FROM :SHADOWING-IMPORT-FROM SYM))))
+		((AND (NOT (EQ STATUS :INHERITED))
+		      (SYMBOL-PACKAGE SYM)
+		      (NOT (EQ PKG (SYMBOL-PACKAGE SYM))))
+		 (IMPORT-FROM :IMPORT-FROM SYM))))))
+    `(DEFPACKAGE ,(PACKAGE-NAME PKG)
+       ,@(AND (PACKAGE-NICKNAMES PKG)
+	      (LIST (CONS :NICKNAMES (PACKAGE-NICKNAMES PKG))))
+       ,@(AND (DOCUMENTATION PKG T)
+	      (LIST (LIST :DOCUMENTATION (DOCUMENTATION PKG T))))
+       (:USE ,@(MAPCAR #'PACKAGE-NAME (PACKAGE-USE-LIST PKG)))
+       ,@(AND (LOCAL-NICKNAMES PKG)
+	      (LIST (CONS :LOCAL-NICKNAMES (LOCAL-NICKNAMES PKG))))
+       ,@(AND SHADOW
+	      (LIST (CONS :SHADOW (SORTED-NAMES SHADOW))))
+       ,@(MAPCAR #'(LAMBDA (GROUP)
+		     (APPEND (CAR GROUP) (SORTED-NAMES (CDR GROUP))))
+		 IMPORTS)
+       ,@(AND EXPORTS
+	      (LIST (CONS :EXPORT (SORTED-NAMES EXPORTS)))))))
+
+;; The text that makes PKG and goes into it.  It must be readable in any
+;; package.
+(DEFUN PACKAGE-TEXT (PKG)
+  (LET ((*PACKAGE* (FIND-PACKAGE "KEYWORD")))
+    (CONCATENATE 'STRING
+		 (COND ((EQ PKG (FIND-PACKAGE "COMMON-LISP-USER")) "")
+		       (T (FORM-TEXT (PACKAGE-FORM PKG) NIL)))
+		 (FORM-TEXT (LIST 'IN-PACKAGE (PACKAGE-NAME PKG)) NIL))))
+
+;; All of the text is produced before the file is opened, so that an error
+;; can't damage an existing file.
+(DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
+  (LET* ((PKG (FIND-PACKAGE PKG))
+	 (SELF (EQ PKG (FIND-PACKAGE "LISPEDIT")))
+	 ;; The package setup is only for this package.  It would break others.
+	 (SPECIAL-FORMS (AND SELF *PACKAGE-SPECIAL*))
+	 (DEFINITIONS (ORDERED-DEFINITIONS PKG))
+	 (IMPLIED (MAPCAN #'IMPLIED-FUNCTIONS DEFINITIONS))
+	 ;; The file starts with IN-PACKAGE
+	 (*PACKAGE* (COND (SELF *PACKAGE*)
+			  (T PKG)))
+	 VARS MACROS FNS SETF-FNS COMMANDS TEXT NOT-SAVED LATER)
+    ;; What was not recorded is found by looking at all symbols
+    (FLET ((RECORDEDP (KIND NAME)
+	     (GETHASH (LIST KIND NAME) *DEFINITIONS*)))
+      (DO-ALL-SYMBOLS (SYM)
+	;; Edit commands may also have the name of something in COMMON-LISP
+	(WHEN (AND (OR (GET SYM 'DEEDITA)
+		       (GET SYM 'DEEDITL))
+		   (MEMBER (SYMBOL-PACKAGE SYM)
+			   (LIST PKG (FIND-PACKAGE "COMMON-LISP"))))
+	  (PUSHNEW SYM COMMANDS))
+	(WHEN (EQ PKG (SYMBOL-PACKAGE SYM))
+	  (AND (BOUNDP SYM)
+	       (NOT (EQ SYM '*PACKAGE-SPECIAL*))
+	       (NOT (RECORDEDP 'VARIABLE SYM))
+	       (PUSHNEW SYM VARS))
+	  (COND ((OR (RECORDEDP 'FUNCTION SYM)
+		     ;; CLISP keeps the function (SETF X) on the symbol |(SETF X)|
+		     #+CLISP (EQL 0 (SEARCH "(SETF " (SYMBOL-NAME SYM)))
+		     (AND (MEMBER SYM IMPLIED)
+			  (NOT (GET SYM 'FNCELL)))))
+		((IS-MACRO SYM)
+		 (PUSHNEW SYM MACROS))
+		((IS-FUNCTION SYM)
+		 (PUSHNEW SYM FNS)))
+	  (LET ((NAME (LIST 'SETF SYM)))
+	    (AND (FBOUNDP NAME)
+		 (NOT (RECORDEDP 'FUNCTION NAME))
+		 (OR (GET SYM 'SETF-FNCELL)
+		     (NOT (MEMBER NAME IMPLIED :TEST #'EQUAL)))
+		 (PUSHNEW SYM SETF-FNS))))))
+    (FLET ((ADD (SYM FORM CIRCLE)
+	     (LET ((FT (AND FORM (FORM-TEXT FORM CIRCLE))))
+	       (COND ((NULL FT) (PUSH SYM NOT-SAVED))
+		     ;; The value needs a structure type to be defined
+		     ((AND CIRCLE DEFINITIONS (SEARCH "#S(" FT))
+		      (PUSH FT LATER))
+		     (T (PUSH FT TEXT))))))
+      (OR SELF
+	  (PUSH (PACKAGE-TEXT PKG) TEXT))
+      (MAPC #'(LAMBDA (X) (ADD '*PACKAGE-SPECIAL* X NIL))
+	    SPECIAL-FORMS)
+      (DOLIST (SYM VARS)
+	(ADD SYM
+	     (COND ((CONSTANTP SYM)
+		    `(OR (BOUNDP ',SYM)
+			 (DEFCONSTANT ,SYM ',(SYMBOL-VALUE SYM))))
+		   (T `(DEFPARAMETER ,SYM ',(SYMBOL-VALUE SYM))))
+	     T))
+      (DOLIST (SYM MACROS)
+	(ADD SYM (SOURCE-FORM SYM 'MACRO) NIL))
+      (DOLIST (D DEFINITIONS)
+	(LET* ((FORM (DEFINITION-FORM D))
+	       ;; Only a value from EDITV may be circular
+	       (FT (AND FORM
+			(FORM-TEXT FORM (EQ (EDDEF-KIND D) 'VARIABLE)))))
+	  (COND (FT (PUSH FT TEXT))
+		(FORM (PUSH (OR (EDDEF-NAME D) (CAR FORM)) NOT-SAVED)))))
+      (DOLIST (SYM FNS)
+	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL))
+      (DOLIST (SYM SETF-FNS)
+	(ADD (LIST 'SETF SYM) (SOURCE-FORM SYM 'SETF) NIL))
+      (SETQ TEXT (APPEND LATER TEXT))
+      (DOLIST (SYM COMMANDS)
+	(DOLIST (FORM (COMMAND-FORMS SYM))
+	  (ADD (LIST 'M SYM) FORM NIL)))
+      (AND SPECIAL-FORMS
+	   (ADD '*PACKAGE-SPECIAL*
+		`(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*)
+		NIL)))
+    (WITH-OPEN-FILE (S FNAME :DIRECTION :OUTPUT :IF-EXISTS :SUPERSEDE :IF-DOES-NOT-EXIST :CREATE)
+      (DOLIST (FT (REVERSE TEXT))
+	(WRITE-STRING FT S)))
+    (AND NOT-SAVED
+	 (WARN "MAKEFILE did not save these, because their source is not known or ~
+their value can't be written to a file:~{ ~S~}"
+	       (REVERSE NOT-SAVED)))
+    FNAME))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
 #+:clisp (defmacro save-image (file) `(ext:saveinitmem ,file))

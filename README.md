@@ -19,11 +19,15 @@ defined DEFUN & DEFMACRO facilities.
 To load the editor and make it available in the current package:
 
     (load "LispEdit.lisp")
+    (lispedit:use-lispedit)
+
+This replaces DEFUN, DEFMACRO, LOAD, and the other standard definers
+(DEFVAR, DEFSTRUCT, DEFCLASS, DEFMETHOD, etc.) in the current package by
+ones that record what they define.  To replace only the first three, use
+the following instead.  The shadowing-import must come first.
+
     (shadowing-import '(lispedit:defun lispedit:defmacro lispedit:load))
     (use-package :lispedit)
-
-The shadowing-import is required, and must come first, because those
-three names replace the standard Common Lisp ones.
 
 The editor provides four function.  One edits functions and macros,
 one for variables, one for property lists, and one for s-exp's.
@@ -34,16 +38,16 @@ So, for example, a function named MyFun may be edited as follows:
 You should not quote the function name.  A complete reference manual
 for the editor is contained in the file named EDIT.txt
 
-There is also a function named MAKEFILE.  That function attempts to
-write all of the functions, macros, and variables within a package
-into am external text file in a for suitable for reload'ing using the
-accompanying LOAD.  It is extremely rudimentary at this point and
-surly needs to be enhanced.
+There is also a function named MAKEFILE.  It writes a package, with all
+of its recorded definitions in their original order, into an external
+text file in a form suitable for reloading with the accompanying LOAD.
+Comments are not kept.
 
 FUTURE
 
-The system does not yet understand anything beyond functions, macros,
-and variables.  It needs work to understand CLOS and packages.
+Structures, classes, methods, types, etc. are recorded and saved, but
+only functions, macros, variables, and property lists can be edited so
+far.
 
 I suppose currently the real value in this package is the structure
 editor.  That is pretty complete and useful.  Much of the rest of the

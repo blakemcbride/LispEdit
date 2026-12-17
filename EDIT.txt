@@ -413,20 +413,43 @@ Functions for use in programs:
 
 Utility functions:
 
-	(LOAD fname)     Load a file using the custom DEFUN and DEFMACRO
-	                 so that loaded functions and macros can be edited.
-	                 Takes the same keyword arguments as the standard
-	                 LOAD.  Only for source files.
+	(USE-LISPEDIT pkg)
+	                 Makes the editor available in the package pkg (the
+	                 current one if it is left out).  Also replaces DEFVAR,
+	                 DEFSTRUCT, DEFCLASS, DEFMETHOD and so on there by
+	                 ones that record what they define, for MAKEFILE.
 
-	(MAKEFILE fname) Write all user-defined functions, macros,
+	(LOAD fname)     Load a source file, and record its definitions, so
+	                 that its functions and macros can be edited and
+	                 MAKEFILE can write all of it.  The file may use the
+	                 standard DEFUN, DEFVAR and so on.  Takes the same
+	                 keyword arguments as the standard LOAD.
+
+	(MAKEFILE fname) Write the package pkg to a file suitable for
 	(MAKEFILE fname pkg)
-	                 variables, and edit commands defined with M to a
-	                 file suitable for reloading with LOAD.  If pkg is not specified, the current
-	                 package is used.  A warning lists anything that
-	                 could not be saved: functions and macros not
-	                 defined with the DEFUN and DEFMACRO of this
-	                 package, and values that can't be written to a
-	                 file.
+	                 reloading with LOAD.  If pkg is not specified, the
+	                 current package is used.  The file starts with
+	                 DEFPACKAGE (except for COMMON-LISP-USER) and
+	                 IN-PACKAGE.  Then come the recorded definitions, in
+	                 the order in which they were first made.  Only if one
+	                 was changed later, what it needs is put before it.
+	                 Edit commands defined with M are written too.
+
+	                 A recorded variable is written as it was defined, or
+	                 with the value EDITV gave it.  A value from SETQ is
+	                 not written.  Variables that were not recorded are
+	                 written with their current value.
+
+	                 A warning lists functions, macros and values that
+	                 could not be saved.  Comments, and other forms in a
+	                 file that was loaded, such as calls of functions or
+	                 of your own defining macros, are lost without a
+	                 warning.
+
+	(DELDEF name)    Forget the definitions of name, so that MAKEFILE
+	                 does not write them.  Functions and variables are
+	                 made undefined.  Value = name, or NIL if there were
+	                 none.
 
 	(SAVE-IMAGE fname)
 	                 Save the current Lisp image to a file.
