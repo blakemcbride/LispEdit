@@ -251,11 +251,35 @@ their value can't be written to a file:~{ ~S~}"
   '(AND (CONSP CL)
 	(EQ CL (CAR CELLS))))
 
-;; False if there is nowhere to save the edit
-(DEFVAR *EDSAVE* T)
+;; SAVE puts (what was edited . state) on the property list, under EDIT-SAVE
+;; for a function, VALUE-EDIT-SAVE for a variable and PLIST-EDIT-SAVE for a
+;; property list.  For the state, see EDITS.
 
-;; The EDIT-SAVE property is (definition . edited definition).  The saved
-;; edit is only used if the function still has the same definition.
+;; Return the state saved on SYM under PROPERTY, or NIL if there is none.  It
+;; is only used if what is to be edited is still the same.
+(DEFUN EDSAVED (SYM PROPERTY NOW MSG)
+  (LET ((SAVED (GET SYM PROPERTY)))
+    (COND ((NULL SAVED)
+	   NIL)
+	  ((EQUAL (CAR SAVED) NOW)
+	   (CDR SAVED))
+	  (T (PRINC MSG *QUERY-IO*)
+	     (PRINC " - SAVED EDIT IGNORED" *QUERY-IO*)
+	     (TERPRI *QUERY-IO*)
+	     NIL))))
+
+;; See EDITS
+(DEFVAR *EDSTATE-BOX* NIL)
+
+;; Call EDITS, continuing the edit with the state SAVED if there is one.
+;; The third value is the state at the end.
+(DEFUN EDSESSION (S SAVED COMMANDS)
+  (LET ((BOX (LIST SAVED)))
+    (MULTIPLE-VALUE-BIND (RESULT EXIT-TYPE)
+	(LET ((*EDSTATE-BOX* BOX))
+	  (APPLY #'EDITS S COMMANDS))
+      (VALUES RESULT EXIT-TYPE (CAR BOX)))))
+
 (DEFMACRO EDITF (FN &REST L)
   (LET* ((SETFN (CONSP FN))		; (SETF name)
 	 (SYM (COND (SETFN (CADR FN))
@@ -264,21 +288,16 @@ their value can't be written to a file:~{ ~S~}"
 		       (T 'FNCELL)))
 	 (EDIT-SAVE (COND (SETFN 'SETF-EDIT-SAVE)
 			  (T 'EDIT-SAVE))))
-    `(PROG ((ESF (GET ',SYM ',EDIT-SAVE))
-	    (VF (GET ',SYM ',FNCELL))
-	    RESULT EXIT-TYPE)
-	(COND ((NULL ESF))
-	      ((EQUAL (CAR ESF) VF)
-	       (SETQ ESF (CDR ESF)))
-	      (T (PRINC "FUNCTION WAS REDEFINED - SAVED EDIT IGNORED" *QUERY-IO*)
-		 (TERPRI *QUERY-IO*)
-		 (SETQ ESF NIL)))
-	(COND ((AND (NULL ESF) (NULL VF))
+    `(PROG ((VF (GET ',SYM ',FNCELL))
+	    RESULT EXIT-TYPE STATE)
+	(COND ((NULL VF)
 	       (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
 	       (TERPRI *QUERY-IO*)
 	       (RETURN ',FN)))
-	(LET ((*EDSAVE* T))
-	  (MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE) (EDITS (OR ESF VF) ,@L)))
+	(MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE STATE)
+	  (EDSESSION VF
+		     (EDSAVED ',SYM ',EDIT-SAVE VF "FUNCTION WAS REDEFINED")
+		     (LIST ,@L)))
 	;; Don't store something that can't be a definition
 	(COND ((AND (EQ EXIT-TYPE 'OK)
 		    (NOT (EQ (CAR RESULT) (CAR VF))))
@@ -295,23 +314,39 @@ their value can't be written to a file:~{ ~S~}"
 		 (COMPILE ',FN))
 		(MACRO
 		 (EVAL (CONS 'DEFMACRO (CONS ',FN (CDR RESULT)))))))
-	  (SAVE (SETF (GET ',SYM ',EDIT-SAVE) (CONS VF RESULT))))
+	  (SAVE (SETF (GET ',SYM ',EDIT-SAVE) (CONS VF STATE))))
 	(RETURN ',FN))))
 
+;; The property list of SYM without the edit of it that was saved
+(DEFUN EDPLIST (SYM)
+  (LET ((PLIST (COPY-LIST (SYMBOL-PLIST SYM))))
+    (REMF PLIST 'PLIST-EDIT-SAVE)
+    PLIST))
+
 (DEFMACRO EDITP (A &REST L)
-  `(PROG (EXIT-TYPE VAL)
-      (LET ((*EDSAVE* NIL))
-	(MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE) (EDITS (SYMBOL-PLIST ',A) ,@L)))
-      (AND (EQ EXIT-TYPE 'OK)
-	   (SETF (SYMBOL-PLIST ',A) VAL))
+  `(PROG ((OLD (EDPLIST ',A))
+	  VAL EXIT-TYPE STATE)
+      (MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE STATE)
+	(EDSESSION OLD
+		   (EDSAVED ',A 'PLIST-EDIT-SAVE OLD "PROPERTY LIST HAS CHANGED")
+		   (LIST ,@L)))
+      (CASE EXIT-TYPE
+	(OK (SETF (SYMBOL-PLIST ',A) VAL))
+	(SAVE (SETF (GET ',A 'PLIST-EDIT-SAVE)
+		    (CONS (COPY-TREE OLD) STATE))))
       (RETURN ',A)))
 
 (DEFMACRO EDITV (A &REST L)
-  `(PROG (EXIT-TYPE VAL)
-      (LET ((*EDSAVE* NIL))
-	(MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE) (EDITS ,A ,@L)))
-      (AND (EQ EXIT-TYPE 'OK)
-	   (SETQ ,A VAL))
+  `(PROG (VAL EXIT-TYPE STATE)
+      (MULTIPLE-VALUE-SETQ (VAL EXIT-TYPE STATE)
+	(EDSESSION ,A
+		   (EDSAVED ',A 'VALUE-EDIT-SAVE ,A "VALUE HAS CHANGED")
+		   (LIST ,@L)))
+      (CASE EXIT-TYPE
+	(OK (REMPROP ',A 'VALUE-EDIT-SAVE)
+	    (SETQ ,A VAL))
+	(SAVE (SETF (GET ',A 'VALUE-EDIT-SAVE)
+		    (CONS (COPY-TREE ,A) STATE))))
       (RETURN ',A)))
 
 ;; Like LENGTH and MEMBER but also for lists that end in a dotted pair.
@@ -553,8 +588,23 @@ their value can't be written to a file:~{ ~S~}"
 (DEFVAR *EDLOG* NIL)
 
 ;; Commands that can be undone, latest first: ((name chain . log) ...),
-;; where chain is the edit chain from before the command.
+;; where chain is the edit chain from before the command.  An element that is
+;; the atom BLOCK stops UNDO.
 (DEFVAR *EDUNDO* NIL)
+
+;; Add a BLOCK to the list UNDO, if there is anything to protect.
+(DEFUN EDBLOCK (UNDO)
+  (COND ((OR (NULL UNDO)
+	     (EQ (CAR UNDO) 'BLOCK))
+	 UNDO)
+	(T (CONS 'BLOCK UNDO))))
+
+;; The command NAME, given at CHAIN, is finished: remember its changes.
+(DEFUN EDFINISH (NAME CHAIN)
+  (AND *EDLOG*
+       (SETQ *EDUNDO* (CONS (CONS NAME (CONS CHAIN *EDLOG*))
+			    *EDUNDO*)))
+  (SETQ *EDLOG* NIL))
 
 ;; The place that / goes back to: the chain before the last big jump.
 (DEFVAR *EDUNFIND* NIL)
@@ -694,22 +744,60 @@ their value can't be written to a file:~{ ~S~}"
 ;; True if the user was asked for commands
 (DEFVAR *EDINTERACTIVE* NIL)
 
+;; Copy everything that can be reached from X.  Unlike COPY-TREE, what is the
+;; same cell in X is the same cell in the copy.
+(DEFUN EDCOPY (X)
+  (LET ((COPIES (MAKE-HASH-TABLE :TEST #'EQ)))
+    (LABELS ((COPY (X)
+	       (COND ((NLISTP X)
+		      X)
+		     ((GETHASH X COPIES))
+		     ;; Go along the list in a loop; it may be long
+		     (T (LET* ((FIRST (CONS NIL NIL))
+			       (LAST FIRST))
+			  (SETF (GETHASH X COPIES) FIRST)
+			  (DO ()
+			      (NIL)
+			    (RPLACA LAST (COPY (CAR X)))
+			    (SETQ X (CDR X))
+			    (COND ((OR (NLISTP X)
+				       (GETHASH X COPIES))
+				   (RPLACD LAST (COPY X))
+				   (RETURN FIRST)))
+			    (RPLACD LAST (CONS NIL NIL))
+			    (SETQ LAST (CDR LAST))
+			    (SETF (GETHASH X COPIES) LAST)))))))
+      (COPY X))))
+
+;; The state of an edit session, which SAVE keeps, is a list of the expression,
+;; the edit chain, and the values of *EDMARKS*, *EDUNFIND*, *EDPRINTED* and
+;; *EDUNDO*.  If the caller has bound *EDSTATE-BOX* to a list of one element,
+;; that is the state to continue with, or NIL, and is replaced by the new one.
 (DEFUN EDITS (S-ORIG &REST EDCOM)
   (COND ((NLISTP S-ORIG)
 	 (PRINC "NOT EDITABLE" *QUERY-IO*)
 	 (TERPRI *QUERY-IO*)
 	 (VALUES NIL 'CANT-EDIT))
-	(T (LET ((S (COPY-TREE S-ORIG))
-		 (*EDLOG* NIL)
-		 (*EDUNDO* NIL)
-		 (*EDDEPTH* 0)
-		 (*EDINTERACTIVE* (NULL EDCOM))
-		 (*EDMARKS* NIL)
-		 (*EDUNFIND* NIL)
-		 (*EDPRINTED* NIL))
+	(T (LET* ((BOX *EDSTATE-BOX*)
+		  (*EDSTATE-BOX* NIL)
+		  ;; Use a copy so that STOP has no effect on what was saved
+		  (STATE (EDCOPY (CAR BOX)))
+		  (S (COND (STATE (CAR STATE))
+			   (T (COPY-TREE S-ORIG))))
+		  (START (COND (STATE (CADR STATE))
+			       (T (CONS (LIST S) (LIST NIL)))))
+		  (*EDMARKS* (THIRD STATE))
+		  (*EDUNFIND* (FOURTH STATE))
+		  (*EDPRINTED* (FIFTH STATE))
+		  (*EDUNDO* (EDBLOCK (SIXTH STATE)))
+		  (*EDLOG* NIL)
+		  (*EDDEPTH* 0)
+		  (*EDINTERACTIVE* (NULL EDCOM)))
 	     (MULTIPLE-VALUE-BIND (STATUS CHAIN MSG)
-		 (EDRUN EDCOM (CONS (LIST S) (LIST NIL)) 'TOP)
-	       (DECLARE (IGNORE CHAIN))
+		 (EDRUN EDCOM START 'TOP)
+	       (AND BOX
+		    (RPLACA BOX (LIST S CHAIN *EDMARKS* *EDUNFIND* *EDPRINTED*
+				      *EDUNDO*)))
 	       (CASE STATUS
 		 ((NIL OK) (VALUES S 'OK))
 		 (SAVE (VALUES S 'SAVE))
@@ -1127,6 +1215,8 @@ their value can't be written to a file:~{ ~S~}"
      (COND ((EQ STATUS 'ERROR)
 	    (GO FAIL))
 	   (STATUS
+	    (AND (EQ MODE 'TOP)
+		 (EDFINISH NAME CHAIN))
 	    (RETURN (VALUES STATUS NEW))))
      ;; NEW is the new edit chain
      SETCHAIN
@@ -1136,11 +1226,8 @@ their value can't be written to a file:~{ ~S~}"
      NEXT
      (SETQ TRAP T)
      ;; CHAIN is still the one from before the last command
-     (COND ((EQ MODE 'TOP)
-	    (AND *EDLOG*
-		 (SETQ *EDUNDO* (CONS (CONS NAME (CONS CHAIN *EDLOG*))
-				      *EDUNDO*)))
-	    (SETQ *EDLOG* NIL)))
+     (AND (EQ MODE 'TOP)
+	  (EDFINISH NAME CHAIN))
      (SETQ CHAIN (CONS CTLS CELLS))
      (SETQ OLD-LOG *EDLOG*)
      ;; All of the supplied commands were executed
@@ -1511,23 +1598,31 @@ their value can't be written to a file:~{ ~S~}"
 		    (SETQ *EDPRINTED* TEMP)
 		    (EDJUMP NEW))
 		((OK STOP SAVE)
-		 (AND (EQ (EDCOMNAME X) 'SAVE)
-		      (NOT *EDSAVE*)
-		      (EDMSG "SAVE ONLY WORKS IN EDITF - USE OK OR STOP"))
 		 (RETURN (VALUES (EDCOMNAME X) CHAIN)))
 		;; Not while another command is making changes
 		(UNDO (COND (*EDLOG* (GO ILLG))
 			    ((NULL *EDUNDO*)
-			     (EDMSG "NOTHING SAVED")))
+			     (EDMSG "NOTHING SAVED"))
+			    ((EQ (CAR *EDUNDO*) 'BLOCK)
+			     (EDMSG "BLOCKED")))
 		      (SETQ NEW (EDUNDO1))
 		      (GO SETCHAIN))
 		(!UNDO (COND (*EDLOG* (GO ILLG))
 			     ((NULL *EDUNDO*)
-			      (EDMSG "NOTHING SAVED")))
+			      (EDMSG "NOTHING SAVED"))
+			     ((EQ (CAR *EDUNDO*) 'BLOCK)
+			      (EDMSG "BLOCKED")))
 		       (DO ()
-			   ((NULL *EDUNDO*))
+			   ((OR (NULL *EDUNDO*)
+				(EQ (CAR *EDUNDO*) 'BLOCK)))
 			 (SETQ NEW (EDUNDO1)))
 		       (GO SETCHAIN))
+		(TEST (COND (*EDLOG* (GO ILLG)))
+		      (SETQ *EDUNDO* (CONS 'BLOCK *EDUNDO*)))
+		(UNBLOCK (COND (*EDLOG* (GO ILLG))
+			       ((NOT (EQ (CAR *EDUNDO*) 'BLOCK))
+				(EDMSG "NOT BLOCKED")))
+			 (SETQ *EDUNDO* (CDR *EDUNDO*)))
 		(UP (COND ((NULL (CDR CTLS))
 			   (GO TOP))
 			  ;; No effect if cexpr is already a tail

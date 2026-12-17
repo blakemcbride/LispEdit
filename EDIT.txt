@@ -50,10 +50,19 @@ The following commands are implemented.
 	                 not been undone yet, and goes back to where it was
 	                 given.  May be repeated.
 	!UNDO            Undoes all changes of this edit session
-	SAVE             Saves edit for future edit session (only EDITF; it is
-	                 an error in EDITV and EDITP).
+	TEST             UNDO and !UNDO will only undo what is changed after
+	                 this.  So after TEST, changes can be tried out and then
+	                 all be undone by !UNDO.
+	UNBLOCK          Removes the effect of the last TEST or SAVE on UNDO.
+	SAVE             Leaves the editor without changing the function,
+	                 variable or property list, but saves the edit.  The
+	                 next EDITF, EDITV or EDITP of the same thing continues
+	                 it at the same place, with the same marks.  UNDO then
+	                 says BLOCKED for changes from before SAVE, unless
+	                 UNBLOCK is given first.  OK ends the saved edit; STOP
+	                 goes back to how it was saved.
 	                 The saved edit is ignored, with a message, if
-	                 the function has been redefined since.
+	                 the function was redefined or the value changed since.
  
 Display:
 
