@@ -25,7 +25,8 @@
 	   "LOAD"
 	   "MAKEFILE"
 	   "SAVE-IMAGE"
-	   "CEXPR"))
+	   "CEXPR"
+	   "EDITFNS"))
 (IN-PACKAGE "LISPEDIT")
 
 (DEFPARAMETER *PACKAGE-SPECIAL* '(
@@ -338,42 +339,63 @@ their value can't be written to a file:~{ ~S~}"
       (VALUES RESULT EXIT-TYPE (CAR BOX)))))
 
 (DEFMACRO EDITF (FN &REST L)
-  (LET* ((SETFN (CONSP FN))		; (SETF name)
-	 (SYM (COND (SETFN (CADR FN))
-		    (T FN)))
-	 (FNCELL (COND (SETFN 'SETF-FNCELL)
-		       (T 'FNCELL)))
-	 (EDIT-SAVE (COND (SETFN 'SETF-EDIT-SAVE)
-			  (T 'EDIT-SAVE))))
-    `(PROG ((VF (GET ',SYM ',FNCELL))
-	    RESULT EXIT-TYPE STATE)
-	(COND ((NULL VF)
-	       (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
-	       (TERPRI *QUERY-IO*)
-	       (RETURN ',FN)))
-	(MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE STATE)
-	  (EDSESSION VF
-		     (EDSAVED ',SYM ',EDIT-SAVE VF "FUNCTION WAS REDEFINED")
-		     (LIST ,@L)))
-	;; Don't store something that can't be a definition
-	(COND ((AND (EQ EXIT-TYPE 'OK)
-		    (NOT (EQ (CAR RESULT) (CAR VF))))
-	       (PRINC "NOT A DEFINITION - EDIT SAVED, FUNCTION NOT CHANGED" *QUERY-IO*)
-	       (TERPRI *QUERY-IO*)
-	       (SETQ EXIT-TYPE 'SAVE)))
-	(CASE EXIT-TYPE
-	  (OK (REMPROP ',SYM ',EDIT-SAVE)
-	      (EDREMEMBER ',SYM ',EDIT-SAVE STATE)
-	      (SETF (GET ',SYM ',FNCELL) RESULT)
-	      (CASE (CAR RESULT)
-		;; Use DEFUN so that the body is in a block named FN
-		(LAMBDA
-		 (EVAL (CONS 'DEFUN (CONS ',FN (CDR RESULT))))
-		 (COMPILE ',FN))
-		(MACRO
-		 (EVAL (CONS 'DEFMACRO (CONS ',FN (CDR RESULT)))))))
-	  (SAVE (SETF (GET ',SYM ',EDIT-SAVE) (CONS VF STATE))))
-	(RETURN ',FN))))
+  `(EDITF1 ',FN (LIST ,@L)))
+
+;; Where the function FN is kept: returns the symbol, and the names of the
+;; properties for its source and for the edit that was saved.
+(DEFUN FUNCTION-PLACE (FN)
+  (COND ((CONSP FN)			; (SETF name)
+	 (VALUES (CADR FN) 'SETF-FNCELL 'SETF-EDIT-SAVE))
+	(T (VALUES FN 'FNCELL 'EDIT-SAVE))))
+
+(DEFUN EDITF1 (FN COMMANDS)
+  (MULTIPLE-VALUE-BIND (SYM FNCELL EDIT-SAVE)
+      (FUNCTION-PLACE FN)
+    (PROG ((VF (GET SYM FNCELL))
+	   RESULT EXIT-TYPE STATE)
+       (COND ((NULL VF)
+	      (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
+	      (TERPRI *QUERY-IO*)
+	      (RETURN FN)))
+       (MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE STATE)
+	 (EDSESSION VF
+		    (EDSAVED SYM EDIT-SAVE VF "FUNCTION WAS REDEFINED")
+		    COMMANDS))
+       ;; Don't store something that can't be a definition
+       (COND ((AND (EQ EXIT-TYPE 'OK)
+		   (NOT (EQ (CAR RESULT) (CAR VF))))
+	      (PRINC "NOT A DEFINITION - EDIT SAVED, FUNCTION NOT CHANGED" *QUERY-IO*)
+	      (TERPRI *QUERY-IO*)
+	      (SETQ EXIT-TYPE 'SAVE)))
+       (CASE EXIT-TYPE
+	 (OK (REMPROP SYM EDIT-SAVE)
+	     (EDREMEMBER SYM EDIT-SAVE STATE)
+	     (SETF (GET SYM FNCELL) RESULT)
+	     (CASE (CAR RESULT)
+	       ;; Use DEFUN so that the body is in a block named FN
+	       (LAMBDA
+		(EVAL (CONS 'DEFUN (CONS FN (CDR RESULT))))
+		(COMPILE FN))
+	       (MACRO
+		(EVAL (CONS 'DEFMACRO (CONS FN (CDR RESULT)))))))
+	 (SAVE (SETF (GET SYM EDIT-SAVE) (CONS VF STATE))))
+       (RETURN FN))))
+
+;; Edit each of a list of functions with the same commands.
+(DEFMACRO EDITFNS (FNS &REST L)
+  `(EDITFNS1 ,FNS (LIST ,@L)))
+
+(DEFUN EDITFNS1 (FNS COMMANDS)
+  (DOLIST (FN (COND ((LISTP FNS) FNS)
+		    (T (LIST FNS))))
+    (PRIN1 FN *QUERY-IO*)
+    (TERPRI *QUERY-IO*)
+    ;; An error in one of them must not keep the others from being edited
+    (HANDLER-CASE (EDITF1 FN COMMANDS)
+      (ERROR (C)
+	(PRINC "ERROR: " *QUERY-IO*)
+	(PRINC C *QUERY-IO*)
+	(TERPRI *QUERY-IO*)))))
 
 ;; The property list of SYM without the edit of it that was saved
 (DEFUN EDPLIST (SYM)

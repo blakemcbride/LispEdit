@@ -29,6 +29,12 @@ Several edit functions are implemented:
 	(EDITP s c1 ...)      edit the property list associated with s.
 	                      Value = s.
 
+	(EDITFNS fns c1 ...)  edit each function in the list fns, which is
+	                      evaluated, with the same commands.  Ex.:
+	                      (EDITFNS '(F1 F2) '(R FIE FUM))
+	                      If there is an error in one, go on with the next.
+	                      Value = NIL.
+
 fn may also be (SETF name).
 Do not quote fn, v or s (except the s of EDITS, which is evaluated).
 

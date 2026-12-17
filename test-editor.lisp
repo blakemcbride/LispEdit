@@ -1717,6 +1717,25 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-edits "UNDO of R1" '(A (X)) '((R1 X Y) UNDO OK) '(A (X)))
 
 ;;; ============================================================
+;;; 57. EDITFNS
+;;; ============================================================
+(format t "~%--- EDITFNS ---~%")
+
+(defun fns1 (x) (list x 'fie))
+(defun fns2 (x) (list x 'other))
+(defun fns3 (x) (list 'fie x))
+(test-equal "EDITFNS prints the names and goes on after an error"
+	    (format nil "FNS1~%FNS2~%NOT FOUND~%NO-SUCH-FN~%FUNCTION NOT DEFINED~%FNS3~%")
+	    (output-of #'(lambda ()
+			   (editfns '(fns1 fns2 no-such-fn fns3) '(r fie fum)))))
+(test-equal "EDITFNS changes all functions" '((1 fum) (1 other) (fum 1))
+	    (list (fns1 1) (fns2 1) (fns3 1)))
+(test-equal "EDITFNS evaluates the list, and returns NIL" '(nil (2 foe))
+	    (let ((names (list 'fns1)) (result t))
+	      (output-of #'(lambda () (setq result (editfns names '(r fum foe)))))
+	      (list result (fns1 2))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
