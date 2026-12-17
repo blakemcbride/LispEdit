@@ -368,6 +368,24 @@ Defining commands:
 
 	(ESET x c1 ...)  Same as (M x c1 ...)
 
+Functions for use in programs:
+
+	In these, all arguments are evaluated and coms is a list of commands,
+	or NIL to ask the user for them.
+
+	(EDITE expr coms atm type fn)
+	                 Edits the list expr in place, so that everything that
+	                 refers to it sees the change.  Values = expr and OK,
+	                 STOP or SAVE.  If it was changed and fn is given, calls
+	                 (fn atm expr type T).  Only expr is required.
+	(EDITL l coms mess)
+	                 Edits in place, starting in the middle of an expression.
+	                 l is a list of the current expression, the one that
+	                 contains it, and so on up to the top level.  Value =
+	                 the same for where the edit ended.  Signals an error,
+	                 and changes nothing, if a command in coms fails or
+	                 after STOP.  mess is printed first.
+
 Utility functions:
 
 	(LOAD fname)     Load a file using the custom DEFUN and DEFMACRO

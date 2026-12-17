@@ -26,6 +26,8 @@
 	   "MAKEFILE"
 	   "SAVE-IMAGE"
 	   "CEXPR"
+	   "EDITE"
+	   "EDITL"
 	   "EDITFNS"))
 (IN-PACKAGE "LISPEDIT")
 
@@ -1390,6 +1392,13 @@ their value can't be written to a file:~{ ~S~}"
       (EDFAIL "NO PLACE TO GO BACK TO"))
   (EDVALID OLD))
 
+;; All changes in *EDUNDO* and *EDLOG* as one log
+(DEFUN EDCHANGES ()
+  (LET ((LOG *EDLOG*))
+    (DOLIST (ENTRY *EDUNDO* LOG)
+      (AND (CONSP ENTRY)		; not BLOCK
+	   (SETQ LOG (APPEND LOG (CDDR ENTRY)))))))
+
 ;; Let the user give commands, starting at CHAIN, in the middle of another
 ;; command.  Returns the chain at the end.  UNDO there only undoes what was
 ;; changed there; afterwards all of it belongs to the other command.
@@ -1409,9 +1418,7 @@ their value can't be written to a file:~{ ~S~}"
 	(COND ((EQ STATUS 'SAVE)
 	       (PRINC "SAVE IS NOT POSSIBLE IN TTY - USE OK OR STOP" *QUERY-IO*)
 	       (TERPRI *QUERY-IO*))))
-      (DOLIST (ENTRY *EDUNDO*)
-	(AND (CONSP ENTRY)
-	     (SETQ LOG (APPEND LOG (CDDR ENTRY))))))
+      (SETQ LOG (EDCHANGES)))
     (SETQ *EDLOG* (APPEND LOG *EDLOG*))
     (AND (EQ STATUS 'STOP)
 	 (EDFAIL "STOPPED"))
@@ -2005,6 +2012,63 @@ their value can't be written to a file:~{ ~S~}"
      (TERPRI *QUERY-IO*)
      (SETQ NEW CHAIN)
      (GO SETCHAIN)))
+
+;; Edit the list EXPR in place: it is the same list afterwards, though not the
+;; lists inside of it.  COMS is a list of commands, or NIL to ask the user.
+;; If it was changed, (IFCHANGEDFN ATM EXPR TYPE T) is called; ATM and TYPE have
+;; no other use.  The second value is as in EDITS.
+(DEFUN EDITE (EXPR &OPTIONAL COMS ATM TYPE IFCHANGEDFN)
+  (OR (CONSP EXPR)
+      (EDFAIL "NOT EDITABLE"))
+  (MULTIPLE-VALUE-BIND (RESULT EXIT-TYPE)
+      (APPLY #'EDITS EXPR COMS)
+    (COND ((AND (EQ EXIT-TYPE 'OK)
+		(NOT (EQUAL RESULT EXPR)))
+	   (RPLACA EXPR (CAR RESULT))
+	   (RPLACD EXPR (CDR RESULT))
+	   (AND IFCHANGEDFN
+		(FUNCALL IFCHANGEDFN ATM EXPR TYPE T))))
+    (VALUES EXPR EXIT-TYPE)))
+
+;; Edit in place, starting in the middle of an expression.  L is a list of the
+;; current expression, the one that contains it, and so on up to the top
+;; level.  Returns that list for the place where the edit ended.  COMS is as in
+;; EDITE, and MESS is printed first.  If a command in COMS fails, or after STOP,
+;; nothing is changed and an error is signalled.
+(DEFUN EDITL (L &OPTIONAL COMS MESS)
+  (LET ((CELLS (MAPLIST #'(LAMBDA (L)
+			    (COND ((NULL (CDR L))
+				   NIL)
+				  ((AND (CONSP (CAR L))
+					(NOT (EQ (CAR L) (CADR L)))
+					(TAILP (CAR L) (CADR L)))
+				   (CAR L))
+				  ((EDMEMB (CAR L) (CADR L)))
+				  (T (EDFAIL "LOCATION UNCERTAIN"))))
+			L))
+	(LOG NIL))
+    (OR (CONSP (CAR (LAST L)))
+	(EDFAIL "NOT EDITABLE"))
+    (COND (MESS
+	   (PRINC MESS *QUERY-IO*)
+	   (TERPRI *QUERY-IO*)))
+    (MULTIPLE-VALUE-BIND (STATUS CHAIN MSG)
+	(LET ((*EDLOG* NIL)
+	      (*EDUNDO* NIL)
+	      (*EDMARKS* NIL)
+	      (*EDUNFIND* NIL)
+	      (*EDPRINTED* NIL)
+	      (*EDSEGMENT-BOX* NIL)
+	      (*EDINTERACTIVE* (NULL COMS)))
+	  (MULTIPLE-VALUE-PROG1 (EDRUN COMS (CONS L CELLS) 'TOP)
+	    (SETQ LOG (EDCHANGES))))
+      (COND ((MEMBER STATUS '(NIL OK))
+	     ;; If this was called by a command, they are its changes
+	     (AND (> *EDDEPTH* 0)
+		  (SETQ *EDLOG* (APPEND LOG *EDLOG*)))
+	     (CAR CHAIN))
+	    (T (EDRESTORE LOG NIL)
+	       (EDFAIL (OR MSG "STOPPED")))))))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
 #+:clisp (defmacro save-image (file) `(ext:saveinitmem ,file))

@@ -46,4 +46,4 @@ The `shadowing-import` must come first; without it `use-package` signals a name 
 
 ## Exported Symbols
 
-`DEFUN`, `DEFMACRO`, `EDITF`, `EDITV`, `EDITP`, `EDITS`, `LOAD`, `MAKEFILE`, `SAVE-IMAGE`, `CEXPR`, `EDITFNS`
+`DEFUN`, `DEFMACRO`, `EDITF`, `EDITV`, `EDITP`, `EDITS`, `LOAD`, `MAKEFILE`, `SAVE-IMAGE`, `CEXPR`, `EDITE`, `EDITL`, `EDITFNS`

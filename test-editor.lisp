@@ -1736,6 +1736,56 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 	      (list result (fns1 2))))
 
 ;;; ============================================================
+;;; 58. EDITE and EDITL
+;;; ============================================================
+(format t "~%--- EDITE and EDITL ---~%")
+
+(let* ((x (list 'a 'b 'c))
+       (y (list 'ref x)))
+  (test-equal "EDITE changes the list itself" '((x b c d) (ref (x b c d)))
+	      (list (edite x '((1 x) (n d))) y))
+  (test-equal "EDITE without changes does not call the function" nil
+	      (let ((called nil))
+		(edite x '(p) 'at 'ty #'(lambda (&rest args) (setq called args)))
+		called))
+  (test-equal "EDITE calls the function after a change" '(at (q b c d) ty t)
+	      (let ((called nil))
+		(edite x '((1 q)) 'at 'ty #'(lambda (&rest args) (setq called args)))
+		called))
+  (test-equal "EDITE with an error changes nothing" '((q b c d) STOP)
+	      (multiple-value-list (edite x '((1 z) (9)))))
+  (test-equal "EDITE of an atom" 'EDITOR-ERROR
+	      (handler-case (edite 'x '(p)) (editor-error () 'EDITOR-ERROR))))
+
+(let* ((top (list 'a (list 'b 'c) 'd))
+       (inner (second top)))
+  (test-equal "EDITL" '(((x c y) (a (x c y) d)) t t)
+	      (let ((l (editl (list inner top) '((1 x) (n y)))))
+		(list l (eq (first l) inner) (eq (second l) top))))
+  (test-equal "EDITL returns where it ended" '(d (a (x c y) d))
+	      (editl (list inner top) '(nx)))
+  (test-equal "EDITL with a tail" '((c y) (x c y) (a (x c y) d))
+	      (editl (list (cdr inner) inner top) '(p)))
+  (test-equal "EDITL with an error changes nothing" '(EDITOR-ERROR (a (x c y) d))
+	      (list (handler-case (editl (list inner top) '((1 q) (2 r) (9)))
+		      (editor-error () 'EDITOR-ERROR))
+		    top))
+  (test-equal "EDITL with STOP changes nothing" '(EDITOR-ERROR (a (x c y) d))
+	      (list (handler-case (editl (list inner top) '((1 q) stop))
+		      (editor-error () 'EDITOR-ERROR))
+		    top))
+  (test-equal "EDITL with something that is not in the list" 'EDITOR-ERROR
+	      (handler-case (editl (list (list 'z) top) '(p))
+		(editor-error () 'EDITOR-ERROR)))
+  (test-equal "EDITL asks for commands" '((a (w c y) d))
+	      (let* ((out (make-string-output-stream))
+		     (*query-io* (make-two-way-stream
+				  (make-string-input-stream "2 (1 w) 0 ok ") out)))
+		(editl (list top) nil "HELLO"))))
+(test-edits "UNDO of EDITL in a command" '(A (B C) D)
+	    '((E (EDITL (LIST (CEXPR)) '((1 X) (3 Y))) T) UNDO (N Z) OK) '(A (B C) D Z))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")
