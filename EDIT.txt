@@ -29,6 +29,7 @@ Several edit functions are implemented:
 	(EDITP s c1 ...)      edit the property list associated with s.
 	                      Value = s.
 
+fn may also be (SETF name).
 Do not quote fn, v or s (except the s of EDITS, which is evaluated).
 
 c1 ... are edit commands.  If there are none, the editor asks for them.

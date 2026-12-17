@@ -42,12 +42,17 @@
 
 (MAPC #'EVAL *PACKAGE-SPECIAL*)
 
+;; The source of a function is kept on its property list under FNCELL.
+;; That of a function named (SETF name) is kept on the property list of name
+;; under SETF-FNCELL, and the edit saved by EDITF under SETF-EDIT-SAVE.
 (DEFMACRO DEFUN (&REST ARGS)
   `(PROGN
      (COMMON-LISP:DEFUN ,(CAR ARGS)
 	 ,(CADR ARGS)
        ,@(CDDR ARGS))
-     (SETF (GET ',(CAR ARGS) 'FNCELL)
+     (SETF ,(COND ((CONSP (CAR ARGS))
+		   `(GET ',(CADAR ARGS) 'SETF-FNCELL))
+		  (T `(GET ',(CAR ARGS) 'FNCELL)))
 	   '(LAMBDA ,@(CDR ARGS)))
      ',(CAR ARGS)))
 
@@ -101,14 +106,19 @@
 	  (TRY T)))))
 
 ;; Return the form that defines the function or macro SYM, or NIL if its
-;; source is not known.  KIND is LAMBDA or MACRO.
+;; source is not known.  KIND is LAMBDA or MACRO, or SETF for the function
+;; (SETF SYM).
 (DEFUN SOURCE-FORM (SYM KIND)
-  (LET ((SOURCE (GET SYM 'FNCELL)))
+  (LET ((SOURCE (GET SYM (COND ((EQ KIND 'SETF) 'SETF-FNCELL)
+			       (T 'FNCELL)))))
     (AND (CONSP SOURCE)
-	 (EQ KIND (CAR SOURCE))
+	 (EQ (CAR SOURCE) (COND ((EQ KIND 'MACRO) 'MACRO)
+				(T 'LAMBDA)))
 	 (CONS (COND ((EQ KIND 'MACRO) 'DEFMACRO)
 		     (T 'DEFUN))
-	       (CONS SYM (CDR SOURCE))))))
+	       (CONS (COND ((EQ KIND 'SETF) (LIST 'SETF SYM))
+			   (T SYM))
+		     (CDR SOURCE))))))
 
 ;; All of the text is produced before the file is opened, so that an error
 ;; can't damage an existing file.
@@ -117,7 +127,7 @@
 	 ;; The package setup is only for this package.  It would break others.
 	 (SPECIAL-FORMS (AND (EQ PKG (FIND-PACKAGE "LISPEDIT"))
 			     *PACKAGE-SPECIAL*))
-	 VARS MACROS FNS TEXT NOT-SAVED)
+	 VARS MACROS FNS SETF-FNS TEXT NOT-SAVED)
     (DO-ALL-SYMBOLS (SYM)
       (WHEN (EQ PKG (SYMBOL-PACKAGE SYM))
 	(AND (BOUNDP SYM)
@@ -126,7 +136,9 @@
 	(AND (IS-MACRO SYM)
 	     (PUSHNEW SYM MACROS))
 	(AND (IS-FUNCTION SYM)
-	     (PUSHNEW SYM FNS))))
+	     (PUSHNEW SYM FNS))
+	(AND (FBOUNDP (LIST 'SETF SYM))
+	     (PUSHNEW SYM SETF-FNS))))
     (FLET ((ADD (SYM FORM CIRCLE)
 	     (LET ((FT (AND FORM (FORM-TEXT FORM CIRCLE))))
 	       (COND (FT (PUSH FT TEXT))
@@ -144,6 +156,8 @@
 	(ADD SYM (SOURCE-FORM SYM 'MACRO) NIL))
       (DOLIST (SYM FNS)
 	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL))
+      (DOLIST (SYM SETF-FNS)
+	(ADD (LIST 'SETF SYM) (SOURCE-FORM SYM 'SETF) NIL))
       (AND SPECIAL-FORMS
 	   (ADD '*PACKAGE-SPECIAL*
 		`(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*)
@@ -218,38 +232,45 @@ their value can't be written to a file:~{ ~S~}"
 ;; The EDIT-SAVE property is (definition . edited definition).  The saved
 ;; edit is only used if the function still has the same definition.
 (DEFMACRO EDITF (FN &REST L)
-  `(PROG ((ESF (GET ',FN 'EDIT-SAVE))
-	  (VF (GET ',FN 'FNCELL))
-	  RESULT EXIT-TYPE)
-      (COND ((NULL ESF))
-	    ((EQUAL (CAR ESF) VF)
-	     (SETQ ESF (CDR ESF)))
-	    (T (PRINC "FUNCTION WAS REDEFINED - SAVED EDIT IGNORED" *QUERY-IO*)
+  (LET* ((SETFN (CONSP FN))		; (SETF name)
+	 (SYM (COND (SETFN (CADR FN))
+		    (T FN)))
+	 (FNCELL (COND (SETFN 'SETF-FNCELL)
+		       (T 'FNCELL)))
+	 (EDIT-SAVE (COND (SETFN 'SETF-EDIT-SAVE)
+			  (T 'EDIT-SAVE))))
+    `(PROG ((ESF (GET ',SYM ',EDIT-SAVE))
+	    (VF (GET ',SYM ',FNCELL))
+	    RESULT EXIT-TYPE)
+	(COND ((NULL ESF))
+	      ((EQUAL (CAR ESF) VF)
+	       (SETQ ESF (CDR ESF)))
+	      (T (PRINC "FUNCTION WAS REDEFINED - SAVED EDIT IGNORED" *QUERY-IO*)
+		 (TERPRI *QUERY-IO*)
+		 (SETQ ESF NIL)))
+	(COND ((AND (NULL ESF) (NULL VF))
+	       (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
 	       (TERPRI *QUERY-IO*)
-	       (SETQ ESF NIL)))
-      (COND ((AND (NULL ESF) (NULL VF))
-	     (PRINC "FUNCTION NOT DEFINED" *QUERY-IO*)
-	     (TERPRI *QUERY-IO*)
-	     (RETURN ',FN)))
-      (MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE) (EDITS (OR ESF VF) ,@L))
-      ;; Don't store something that can't be a definition
-      (COND ((AND (EQ EXIT-TYPE 'OK)
-		  (NOT (EQ (CAR RESULT) (CAR VF))))
-	     (PRINC "NOT A DEFINITION - EDIT SAVED, FUNCTION NOT CHANGED" *QUERY-IO*)
-	     (TERPRI *QUERY-IO*)
-	     (SETQ EXIT-TYPE 'SAVE)))
-      (CASE EXIT-TYPE
-	(OK (REMPROP ',FN 'EDIT-SAVE)
-	    (SETF (GET ',FN 'FNCELL) RESULT)
-	    (CASE (CAR RESULT)
-	      ;; Use DEFUN so that the body is in a block named FN
-	      (LAMBDA
-	       (EVAL (CONS 'DEFUN (CONS ',FN (CDR RESULT))))
-	       (COMPILE ',FN))
-	      (MACRO
-	       (EVAL (CONS 'DEFMACRO (CONS ',FN (CDR RESULT)))))))
-	(SAVE (SETF (GET ',FN 'EDIT-SAVE) (CONS VF RESULT))))
-      (RETURN ',FN)))
+	       (RETURN ',FN)))
+	(MULTIPLE-VALUE-SETQ (RESULT EXIT-TYPE) (EDITS (OR ESF VF) ,@L))
+	;; Don't store something that can't be a definition
+	(COND ((AND (EQ EXIT-TYPE 'OK)
+		    (NOT (EQ (CAR RESULT) (CAR VF))))
+	       (PRINC "NOT A DEFINITION - EDIT SAVED, FUNCTION NOT CHANGED" *QUERY-IO*)
+	       (TERPRI *QUERY-IO*)
+	       (SETQ EXIT-TYPE 'SAVE)))
+	(CASE EXIT-TYPE
+	  (OK (REMPROP ',SYM ',EDIT-SAVE)
+	      (SETF (GET ',SYM ',FNCELL) RESULT)
+	      (CASE (CAR RESULT)
+		;; Use DEFUN so that the body is in a block named FN
+		(LAMBDA
+		 (EVAL (CONS 'DEFUN (CONS ',FN (CDR RESULT))))
+		 (COMPILE ',FN))
+		(MACRO
+		 (EVAL (CONS 'DEFMACRO (CONS ',FN (CDR RESULT)))))))
+	  (SAVE (SETF (GET ',SYM ',EDIT-SAVE) (CONS VF RESULT))))
+	(RETURN ',FN))))
 
 (DEFMACRO EDITP (A &REST L)
   `(PROG (EXIT-TYPE VAL)
