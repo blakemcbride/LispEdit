@@ -273,6 +273,11 @@ their value can't be written to a file:~{ ~S~}"
 ;; for a function, VALUE-EDIT-SAVE for a variable and PLIST-EDIT-SAVE for a
 ;; property list.  For the state, see EDITS.
 
+;; These are used before they are defined; some call each other.  Without this
+;; some Lisps print a warning for each use.
+(DECLAIM (FTYPE FUNCTION
+		EDCOPY EDITS EDRUN EDRUN1 EDLEAVE EDLOCATE-NEXT EDNTH EDSAMECHAIN))
+
 ;; OK also keeps the state, but only of the last *EDMAXRECENT* things that were
 ;; edited: (((property . symbol) . state) ...), latest first.  Property is the
 ;; one that SAVE would use.
