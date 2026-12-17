@@ -86,7 +86,8 @@ Locations:
 	an expression.  Anything in it that is not a command is searched for,
 	as if it were preceded by F.  Ex.: COND 2 3 is the third element of
 	the first clause of the next COND, and (PRINT X) is the next call
-	(PRINT X).  To search for the name of a command, use F.
+	(PRINT X).  To search for the name of a command, use F, except that E
+	is always searched for.
 
 Patterns for F and R:
 

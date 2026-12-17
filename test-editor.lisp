@@ -987,6 +987,9 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-batch-error "REPLACE at a location that does not exist" '(A B C) '(REPLACE Q WITH X))
 (test-edits "UNDO of INSERT" '(A (B C) D) '((INSERT X AFTER C) UNDO OK) '(A (B C) D))
 
+(test-edits "E in a location is searched for"
+	    '(A (B E) C) '((INSERT X BEFORE E) (LC E) (= Y) OK) '(A (B X Y) C))
+
 ;;; ============================================================
 ;;; Summary
 ;;; ============================================================

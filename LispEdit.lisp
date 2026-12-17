@@ -1031,6 +1031,10 @@ their value can't be written to a file:~{ ~S~}"
 		     (SETQ CL (CAR X))
 		     (SETQ CELLS (CONS X CELLS))
 		     (SETQ CTLS (CONS CL CTLS)))))
+	   ;; E is only a command if it is given by itself
+	   ((AND (EQ MODE 'LOCATE)
+		 (EQ (EDCOMNAME X) 'E))
+	    (GO UNKNOWN))
 	   ;; These need an argument, which must not be read from the user
 	   ((AND BATCH
 		 (NULL EDCOM)
