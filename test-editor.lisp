@@ -1823,6 +1823,55 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
 (test-equal "CHANGENAME of an unknown function" nil (changename 'no-such-fn 'old 'new))
 
 ;;; ============================================================
+;;; 60. FINDCALLERS and EDITCALLERS
+;;; ============================================================
+(format t "~%--- FINDCALLERS and EDITCALLERS ---~%")
+
+(defpackage "LISPEDIT-TEST-6"
+  (:use "COMMON-LISP")
+  (:shadowing-import-from "LISPEDIT" "DEFUN" "DEFMACRO" "LOAD"))
+(in-package "LISPEDIT-TEST-6")
+(defun c1 (x) (list x (helper x) (helper 2)))
+(defun c2 (x) (list x))
+(defmacro c3 (x) `(helper ,x))
+(defun (setf c4) (new x) (helper new) x)
+(defun helper (x) (list 'h x))
+(defun helper2 (x) (helper x))
+(in-package "LISPEDIT")
+
+(cl:defun names-of (fns)
+  (mapcar #'(lambda (fn) (cond ((consp fn) (list (symbol-name (cadr fn))))
+			       (t (symbol-name fn))))
+	  fns))
+(let ((helper (find-symbol "HELPER" "LISPEDIT-TEST-6")))
+  (test-equal "FINDCALLERS" '(("C4") "C1" "C3" "HELPER2")
+	      (names-of (findcallers helper "LISPEDIT-TEST-6")))
+  (test-equal "FINDCALLERS with $" '("HELPER2")
+	      (progn (eval `(defun ,(intern "HELPER2" "LISPEDIT-TEST-6") (x) (wheel3 x)))
+		     (names-of (findcallers '(wh$ nothing) "LISPEDIT-TEST-6"))))
+  (test-equal "FINDCALLERS that finds nothing" nil (findcallers 'nothing "LISPEDIT-TEST-6"))
+  (test-equal "EDITCALLERS with commands" '(3 (h 3) (h 2) end)
+	      (progn
+		(output-of #'(lambda ()
+			       (editcallers (list helper) "LISPEDIT-TEST-6"
+					    '((if (eq (cexpr 1) 'lambda) ((f list t) (n 'end)))))))
+		(mapcar #'(lambda (x)
+			    (cond ((consp x) (list (intern (symbol-name (car x))) (cadr x)))
+				  (t x)))
+			(funcall (find-symbol "C1" "LISPEDIT-TEST-6") 3))))
+  ;; C4, then C1 with two places, then C3
+  (let* ((out (make-string-output-stream))
+	 (*query-io* (make-two-way-stream
+		      (make-string-input-stream "ok (2 10) ok (2 20) ok stop ") out)))
+    (editcallers helper "LISPEDIT-TEST-6"))
+  (test-equal "EDITCALLERS asks at each place" '((list x (helper 10) (helper 20) 'end))
+	      (read-from-string
+	       (string-downcase
+		(let ((*package* (find-package "LISPEDIT-TEST-6")))
+		  (prin1-to-string
+		   (cddr (function-source (find-symbol "C1" "LISPEDIT-TEST-6")))))))))
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

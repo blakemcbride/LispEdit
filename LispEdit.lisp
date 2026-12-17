@@ -26,6 +26,8 @@
 	   "MAKEFILE"
 	   "SAVE-IMAGE"
 	   "CEXPR"
+	   "FINDCALLERS"
+	   "EDITCALLERS"
 	   "EDIT4E"
 	   "EDITFINDP"
 	   "ESUBST"
@@ -2131,6 +2133,31 @@ their value can't be written to a file:~{ ~S~}"
     (AND (OR (EDMATCH PAT (CAR X))
 	     (EDCONTAINS PAT (CAR X)))
 	 (RETURN T))))
+
+;; Return the functions and macros of the package PKG in whose source one of
+;; ATOMS occurs.  ATOMS is an atom or a list of them; they may contain $.
+(DEFUN FINDCALLERS (ATOMS &OPTIONAL (PKG *PACKAGE*))
+  (LET ((PAT (ANY-OF ATOMS))
+	(HOME (FIND-PACKAGE PKG))
+	(FNS NIL))
+    (DO-ALL-SYMBOLS (SYM)
+      (COND ((EQ HOME (SYMBOL-PACKAGE SYM))
+	     (DOLIST (FN (LIST SYM (LIST 'SETF SYM)))
+	       (AND (EDCONTAINS PAT (CDR (FUNCTION-SOURCE FN)))
+		    (PUSHNEW FN FNS :TEST #'EQUAL))))))
+    (SORT FNS #'STRING< :KEY #'PRIN1-TO-STRING)))
+
+;; A pattern for any of ATOMS
+(DEFUN ANY-OF (ATOMS)
+  (CONS '*ANY* (COND ((LISTP ATOMS) ATOMS)
+		     (T (LIST ATOMS)))))
+
+;; Edit all of the functions that FINDCALLERS finds with the list of commands
+;; COMS.  If it is NIL, show each place and let the user give commands there.
+(DEFUN EDITCALLERS (ATOMS &OPTIONAL (PKG *PACKAGE*) COMS)
+  (EDITFNS1 (FINDCALLERS ATOMS PKG)
+	    (OR COMS
+		`((LPQ (F ,(ANY-OF ATOMS) N) P TTY)))))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
 #+:clisp (defmacro save-image (file) `(ext:saveinitmem ,file))

@@ -399,6 +399,18 @@ Functions for use in programs:
 	                 Replaces from by to in the definition of the function
 	                 fn.  Value = fn, or NIL if there was nothing to replace.
 
+	(FINDCALLERS atoms pkg)
+	                 Value = a list of the functions and macros in whose
+	                 source one of atoms occurs.  atoms is a list or one
+	                 atom, and may contain $ (see Patterns).  pkg is the
+	                 current package if it is left out.
+	(EDITCALLERS atoms pkg coms)
+	                 Edits all of these functions with EDITFNS.  If coms is
+	                 NIL, shows each place where one of atoms occurs and
+	                 asks for commands.  OK goes on to the next place, and
+	                 STOP to the next function, without the changes made at
+	                 this place.
+
 Utility functions:
 
 	(LOAD fname)     Load a file using the custom DEFUN and DEFMACRO
