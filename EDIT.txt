@@ -157,7 +157,11 @@ Utility functions:
 	(MAKEFILE fname pkg)
 	                 variables to a file suitable for reloading with
 	                 LOAD.  If pkg is not specified, the current
-	                 package is used.
+	                 package is used.  A warning lists anything that
+	                 could not be saved: functions and macros not
+	                 defined with the DEFUN and DEFMACRO of this
+	                 package, and values that can't be written to a
+	                 file.
 
 	(SAVE-IMAGE fname)
 	                 Save the current Lisp image to a file.

@@ -380,7 +380,9 @@
 
 (defun makefile-test-fn (x) (* x 2))
 (let ((fname "/tmp/lispedit-test-output.lisp"))
-  (makefile fname)
+  ;; The functions of this file were not defined by our DEFUN
+  (handler-bind ((warning #'muffle-warning))
+    (makefile fname))
   (test-equal "MAKEFILE returns filename"
 	      fname
 	      (if (probe-file fname) fname nil)))
@@ -722,6 +724,76 @@ of EDITS, or END-OF-FILE if the commands did not leave the editor."
   (editf save-fn '(r new newer)))
 (test-equal "A saved edit of an older definition is not used"
 	    '(5 NEWER) (save-fn 5))
+
+;;; ============================================================
+;;; 30. MAKEFILE contents
+;;; ============================================================
+(format t "~%--- MAKEFILE contents ---~%")
+
+(defpackage "LISPEDIT-TEST-3"
+  (:use "COMMON-LISP")
+  (:shadowing-import-from "LISPEDIT" "DEFUN" "DEFMACRO" "LOAD"))
+(in-package "LISPEDIT-TEST-3")
+
+(defun double (x) (* x 2))
+(defmacro twice (x) `(progn ,x ,x))
+(cl:defun no-source (x) x)
+(cl:defmacro no-source-macro (x) x)
+(cl:defconstant five 5)
+(cl:defvar *data* (list 1 "two" #\3 'four))
+(cl:defvar *long* (list 1 2 3 4 5 '(6 (7 (8)))))
+(cl:defvar *circular* (let ((x (list 1 2))) (setf (cddr x) x)))
+(cl:defvar *unreadable* (list 1 (make-broadcast-stream)))
+(cl:defvar *table* (list 1 (make-hash-table)))
+
+(cl:defvar lispedit::*makefile-warning* nil)
+(let ((*package* (find-package "LISPEDIT-TEST-3"))
+      (*print-length* 2)
+      (*print-level* 2)
+      (fname "/tmp/lispedit-test-output.lisp"))
+  (handler-bind ((warning #'(lambda (c)
+			      (setq lispedit::*makefile-warning* (princ-to-string c))
+			      (muffle-warning c))))
+    (lispedit:makefile fname))
+  (fmakunbound 'double)
+  (fmakunbound 'twice)
+  (setq *data* nil *long* nil *circular* nil)
+  (handler-bind ((warning #'muffle-warning))
+    (lispedit:load fname))
+  (delete-file fname)
+  (lispedit::test-equal "Functions are restored" 10 (double 5))
+  (lispedit::test-equal "Macros are restored" '(progn a a)
+			(macroexpand-1 '(twice a)))
+  (lispedit::test-equal "Variables are restored" '(1 "two" #\3 four) *data*)
+  (lispedit::test-equal "Print limits are ignored"
+			'(1 2 3 4 5 (6 (7 (8)))) *long*)
+  (lispedit::test-equal "Circular values are restored" t
+			(and (eql 2 (cadr *circular*))
+			     (eq *circular* (cddr *circular*))))
+  (lispedit::test-equal "Constants may be loaded again" 5 five)
+  (lispedit::test-equal "Functions without source are left alone" 3 (no-source 3))
+  (lispedit::test-equal "What was not saved is reported"
+			'(t t t nil nil)
+			(mapcar #'(lambda (name)
+				    (and (search name lispedit::*makefile-warning*) t))
+				'("NO-SOURCE" "NO-SOURCE-MACRO" "*UNREADABLE*"
+				  "DOUBLE" "FIVE"))))
+(in-package "LISPEDIT")
+
+;; A package that uses our DEFUN only by its full name
+(defpackage "LISPEDIT-TEST-4" (:use "COMMON-LISP"))
+(let ((*package* (find-package "LISPEDIT-TEST-4"))
+      (fname "/tmp/lispedit-test-output.lisp"))
+  (eval (read-from-string "(lispedit:defun f4 (x) (list x))"))
+  (makefile fname)
+  (fmakunbound (read-from-string "f4"))
+  (handler-bind ((warning #'muffle-warning))
+    (load fname))
+  (delete-file fname)
+  (test-equal "MAKEFILE in a package without the shadowing-import"
+	      '(1) (eval (read-from-string "(f4 1)")))
+  (test-equal "Loading it does not change the package"
+	      'cl:defun (read-from-string "defun")))
 
 ;;; ============================================================
 ;;; Summary

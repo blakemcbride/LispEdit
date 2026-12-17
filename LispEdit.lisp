@@ -71,30 +71,90 @@
             (MACRO-FUNCTION SYMBOL)
             (NOT (SPECIAL-OPERATOR-P SYMBOL))))
 
+;; Return the text to write to a file for the form X, or NIL if it can't
+;; be read back.  CIRCLE is for data that may be circular.
+(DEFUN FORM-TEXT (X CIRCLE)
+  (LET ((*PRINT-CIRCLE* CIRCLE)
+	(*PRINT-LENGTH* NIL)
+	(*PRINT-LEVEL* NIL)
+	(*PRINT-LINES* NIL)
+	(*PRINT-ARRAY* T)
+	(*PRINT-GENSYM* T)
+	(*PRINT-BASE* 10)
+	(*PRINT-RADIX* NIL))
+    (FLET ((TRY (READABLY)
+	     (HANDLER-CASE
+		 (LET* ((*PRINT-READABLY* READABLY)
+			(TEXT (LET ((*PRINT-PRETTY* NIL))
+				(PRIN1-TO-STRING X))))
+		   (READ-FROM-STRING TEXT)
+		   ;; CCL can't pretty print circular lists
+		   (COND ((AND CIRCLE (SEARCH "#1=" TEXT))
+			  (FORMAT NIL "~%~A~%" TEXT))
+			 (T (WITH-OUTPUT-TO-STRING (S)
+			      (PPRINT X S)
+			      (TERPRI S)))))
+	       (ERROR () NIL))))
+      ;; *PRINT-READABLY* allows more, but some Lisps then write all
+      ;; symbols in a form that is hard to read
+      (OR (TRY NIL)
+	  (TRY T)))))
+
+;; Return the form that defines the function or macro SYM, or NIL if its
+;; source is not known.  KIND is LAMBDA or MACRO.
+(DEFUN SOURCE-FORM (SYM KIND)
+  (LET ((SOURCE (GET SYM 'FNCELL)))
+    (AND (CONSP SOURCE)
+	 (EQ KIND (CAR SOURCE))
+	 (CONS (COND ((EQ KIND 'MACRO) 'DEFMACRO)
+		     (T 'DEFUN))
+	       (CONS SYM (CDR SOURCE))))))
+
+;; All of the text is produced before the file is opened, so that an error
+;; can't damage an existing file.
 (DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
-  (LET ((PKG (FIND-PACKAGE PKG)))
+  (LET* ((PKG (FIND-PACKAGE PKG))
+	 ;; The package setup is only for this package.  It would break others.
+	 (SPECIAL-FORMS (AND (EQ PKG (FIND-PACKAGE "LISPEDIT"))
+			     *PACKAGE-SPECIAL*))
+	 VARS MACROS FNS TEXT NOT-SAVED)
+    (DO-ALL-SYMBOLS (SYM)
+      (WHEN (EQ PKG (SYMBOL-PACKAGE SYM))
+	(AND (BOUNDP SYM)
+	     (NOT (EQ SYM '*PACKAGE-SPECIAL*))
+	     (PUSHNEW SYM VARS))
+	(AND (IS-MACRO SYM)
+	     (PUSHNEW SYM MACROS))
+	(AND (IS-FUNCTION SYM)
+	     (PUSHNEW SYM FNS))))
+    (FLET ((ADD (SYM FORM CIRCLE)
+	     (LET ((FT (AND FORM (FORM-TEXT FORM CIRCLE))))
+	       (COND (FT (PUSH FT TEXT))
+		     (T (PUSH SYM NOT-SAVED))))))
+      (MAPC #'(LAMBDA (X) (ADD '*PACKAGE-SPECIAL* X NIL))
+	    SPECIAL-FORMS)
+      (DOLIST (SYM VARS)
+	(ADD SYM
+	     (COND ((CONSTANTP SYM)
+		    `(OR (BOUNDP ',SYM)
+			 (DEFCONSTANT ,SYM ',(SYMBOL-VALUE SYM))))
+		   (T `(DEFPARAMETER ,SYM ',(SYMBOL-VALUE SYM))))
+	     T))
+      (DOLIST (SYM MACROS)
+	(ADD SYM (SOURCE-FORM SYM 'MACRO) NIL))
+      (DOLIST (SYM FNS)
+	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL))
+      (AND SPECIAL-FORMS
+	   (ADD '*PACKAGE-SPECIAL*
+		`(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*)
+		NIL)))
     (WITH-OPEN-FILE (S FNAME :DIRECTION :OUTPUT :IF-EXISTS :SUPERSEDE :IF-DOES-NOT-EXIST :CREATE)
-      (MAPC (LAMBDA (X) (PRINT X S)(TERPRI S)) *PACKAGE-SPECIAL*)
-      (DO-ALL-SYMBOLS (SYM)
-	(WHEN (AND (EQ PKG (SYMBOL-PACKAGE SYM))
-		   (BOUNDP SYM)
-		   (NOT (EQ SYM '*PACKAGE-SPECIAL*)))
-	  (PPRINT (CONS 'DEFPARAMETER (LIST SYM `',(SYMBOL-VALUE SYM))) S)
-	  (TERPRI S)))
-      (DO-ALL-SYMBOLS (SYM)
-	(WHEN (AND (EQ PKG (SYMBOL-PACKAGE SYM))
-		   (IS-MACRO SYM))
-	  (PPRINT (CONS 'DEFMACRO (CONS SYM (CDR (GET SYM 'FNCELL)))) S)
-	  (TERPRI S)))
-      (DO-ALL-SYMBOLS (SYM)
-	(WHEN (AND (EQ PKG (SYMBOL-PACKAGE SYM))
-		   (IS-FUNCTION SYM))
-	  (PPRINT (CONS 'DEFUN (CONS SYM (CDR (GET SYM 'FNCELL)))) S)
-	  (TERPRI S)))
-      (AND (BOUNDP '*PACKAGE-SPECIAL*)
-	   *PACKAGE-SPECIAL*
-	   (PPRINT `(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*) S)
-	   (TERPRI S)))
+      (DOLIST (FT (REVERSE TEXT))
+	(WRITE-STRING FT S)))
+    (AND NOT-SAVED
+	 (WARN "MAKEFILE did not save these, because their source is not known or ~
+their value can't be written to a file:~{ ~S~}"
+	       (REVERSE NOT-SAVED)))
     FNAME))
 
 ;; Return the tail of L that starts with its N'th element (from 1), or
