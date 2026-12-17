@@ -44,10 +44,14 @@ of its recorded definitions in their original order, into an external
 text file in a form suitable for reloading with the accompanying LOAD.
 Comments in files read with that LOAD are kept, and can be edited.
 
+The editor also keeps track of the files that were loaded.  (FILES?)
+shows which definitions have changed, and (SAVEFILES) updates the files,
+leaving everything else in them as it is.
+
 FUTURE
 
-The system does not yet keep track of what has changed since the last
-MAKEFILE.
+Changes to DEFPACKAGE forms are not tracked, and FINDCALLERS does not
+search methods and classes yet.
 
 I suppose currently the real value in this package is the structure
 editor.  That is pretty complete and useful.  Much of the rest of the

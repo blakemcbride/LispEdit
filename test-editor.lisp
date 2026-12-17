@@ -2310,6 +2310,182 @@ second line"))
 (delete-file *record-file*)
 
 ;;; ============================================================
+;;; 65. Files
+;;; ============================================================
+(format t "~%--- Files ---~%")
+
+(forget-record)
+(clrhash *files*)
+(clrhash *definitions*)
+(defparameter *files-source* "
+;;; The header
+
+(defpackage \"LISPEDIT-TEST-REC\" (:use \"COMMON-LISP\"))
+(in-package \"LISPEDIT-TEST-REC\")
+#+no-such-lisp (defun other-lisp () 'kept)
+(defvar *a* 1)   ; tail of a
+(defvar *b*   2)
+(setf (get 'x 'y)    'other-form)
+
+;; About one
+(defun one (x)
+     (list    x))  ; behind one
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  ;; helper
+  (defun helper (x) x)
+  (setq *b* 3))
+(defun cond-fn () #-no-such-lisp 1)
+
+;;; Section
+
+;; About gone
+(defun gone () 1)
+(defun last-one () (one 1))
+#+no-such-lisp (foo)
+;; The end
+")
+(cl:defun files-output ()
+  (with-output-to-string (*standard-output*) (files?)))
+(cl:defun replace-text (text &rest pairs)
+  "Replace each first string in TEXT by the next one."
+  (loop for (from to) on pairs by #'cddr
+	do (let ((p (search from text)))
+	     (unless p (error "~S not found" from))
+	     (setq text (concatenate 'string (subseq text 0 p) to
+				     (subseq text (+ p (length from)))))))
+  text)
+(cl:defun same-text (a b)
+  "T, or both from where they differ."
+  (let ((m (mismatch a b)))
+    (or (null m) (list (subseq a m) (subseq b m)))))
+
+(write-record-file *files-source*)
+(load *record-file*)
+(test-equal "Nothing has changed" t (in-order (files-output) "Nothing has changed"))
+(test-equal "Nothing to save" nil (savefiles))
+
+(in-record "(lispedit:editf one '(3 (vector x)) 'lispedit::ok)")
+(test-equal "FILES? shows what has changed" t
+	    (in-order (files-output) "lispedit-test-record" "CHANGED" "ONE"))
+(test-equal "SAVEFILES returns the files" 1 (length (savefiles)))
+(defparameter *expected*
+  (replace-text *files-source* "(defun one (x)
+     (list    x))" (string-trim '(#\Newline #\Space)
+			       (let ((*print-case* :downcase)
+				     (*package* (find-package "LISPEDIT-TEST-REC")))
+				 (form-text (in-record "'(defun one (x) (vector x))") nil)))))
+(test-equal "Only the changed definition is different in the file" t
+	    (same-text *expected* (record-file-text)))
+(test-equal "Nothing has changed any more" t
+	    (in-order (files-output) "Nothing has changed"))
+
+;; In an EVAL-WHEN, deleted, and new
+(in-record "(lispedit:editf helper '(3 (one x)) 'lispedit::ok)
+            (lispedit:deldef 'gone)
+            (lispedit:defmacro brand-new (x) `(list ,x))
+            (lispedit:editf last-one '(3 (brand-new 5)) 'lispedit::ok)")
+(test-equal "Changed, new and removed" t
+	    (in-order (files-output) "CHANGED" "HELPER" "CHANGED" "LAST-ONE"
+		      "NEW" "BRAND-NEW" "REMOVED" "GONE"))
+(savefiles)
+(let ((text (record-file-text)))
+  (test-equal "The file has them" t
+	      (in-order text "(eval-when" ":execute)" ";; helper" "(defun helper (x)"
+			"(one x)" "(setq *b* 3)" "#-no-such-lisp 1" ";;; Section"
+			"(defmacro brand-new" "(defun last-one" "(brand-new 5)"
+			"#+no-such-lisp (foo)" ";; The end"))
+  (test-equal "A comment goes with its definition" nil (search "gone" text))
+  (test-equal "The rest is the same" t
+	      (eql (search "(eval-when" text) (search "(eval-when" *expected*)))
+  (forget-record)
+  (load *record-file*)
+  (test-equal "It can be loaded" '(5) (in-record "(last-one)"))
+  (test-equal "And is unchanged" t (in-order (files-output) "Nothing has changed")))
+
+;; Something that would be lost
+(in-record "(lispedit:editf cond-fn '(3 2) 'lispedit::ok)")
+(let ((before (record-file-text)))
+  (test-equal "Ask before #- is lost" t
+	      (in-order (say-record "(lispedit:savefiles)" (format nil "n~%"))
+			"COND-FN" "NOT WRITTEN"))
+  (test-equal "It was not written" t (same-text before (record-file-text)))
+  (say-record "(lispedit:savefiles)" (format nil "y~%"))
+  (test-equal "It is if that is right" t
+	      (same-text (replace-text before "#-no-such-lisp 1" "2") (record-file-text))))
+
+;; Changed by something else
+(in-record "(lispedit:editf one '(3 (list x x)) 'lispedit::ok)")
+(write-record-file (concatenate 'string (record-file-text) "; from another editor"))
+(let ((before (record-file-text)))
+  (test-equal "A file changed by something else is not written" t
+	      (in-order (say-record "(lispedit:savefiles)") "CHANGED BY SOMETHING ELSE"))
+  (test-equal "It is as it was" t (same-text before (record-file-text))))
+
+;; Removed with another editor
+(write-record-file (replace-text (record-file-text) "(defvar *b*   2)" ""))
+(load *record-file*)
+(test-equal "What was removed from a file does not come back" '(t nil t)
+	    (list (in-order (files-output) "In no file" "*B*")
+		  (savefiles)
+		  (in-record "(boundp '*b*)")))
+
+;; A file that can't be loaded completely
+(defparameter *record-file-2* "/tmp/lispedit-test-record-2.lisp")
+(ignore-errors (delete-file *record-file-2*))
+(let ((*record-file* *record-file-2*))
+  (write-record-file "(in-package \"LISPEDIT-TEST-REC\") (defun second-fn () 1) (car 5) (defun third-fn () 1)")
+  (ignore-errors (load *record-file*))
+  (in-record "(lispedit:editf second-fn '(3 2) 'lispedit::ok)")
+  (test-equal "A file that was not loaded completely is not written" '(nil t)
+	      (list (savefiles) (in-order (record-file-text) "second-fn () 1" "third-fn"))))
+(delete-file *record-file-2*)
+
+;; Moving to a new file
+(in-record "(lispedit:deldef 'second-fn)
+            (lispedit:deldef '*b*)
+            (lispedit:addtofile '*a* \"/tmp/lispedit-test-record-2.lisp\")")
+(test-equal "ADDTOFILE moves a definition to a new file" 2 (length (savefiles)))
+(test-equal "It is there" t
+	    (let ((*record-file* *record-file-2*))
+	      (in-order (record-file-text) "(in-package \"LISPEDIT-TEST-REC\")" "(defvar *a* 1)")))
+(test-equal "And not in the old one" nil (search "*a*" (record-file-text)))
+(test-equal "Then nothing has changed" t (in-order (files-output) "Nothing has changed"))
+(forget-record)
+(clrhash *files*)
+(load *record-file*)
+(load *record-file-2*)
+(test-equal "Both can be loaded" '(1 (5)) (in-record "(list *a* (last-one))"))
+
+;; MAKEFILE
+(makefile *record-file* "LISPEDIT-TEST-REC")
+(test-equal "A copy made by MAKEFILE does not take definitions away" t
+	    (and (equal (eddef-file (car (find-definitions (in-record "'*a*"))))
+			(file-path *record-file-2*))))
+(delete-file *record-file-2*)
+(forget-record)
+(clrhash *files*)
+(make-package "LISPEDIT-TEST-REC" :use '("COMMON-LISP"))
+(use-lispedit "LISPEDIT-TEST-REC")
+(in-record "(defun m1 () 1) (defvar *m2* 2)")
+(makefile *record-file* "LISPEDIT-TEST-REC")
+(test-equal "Definitions belong to the file written by MAKEFILE" t
+	    (in-order (files-output) "Nothing has changed"))
+(in-record "(defun m1 () 3) (defstruct m3 a)")
+(test-equal "And are tracked from then on" t
+	    (in-order (files-output) "CHANGED" "M1" "NEW" "M3"))
+(savefiles)
+(test-equal "SAVEFILES updates it" t
+	    (in-order (record-file-text) "DEFPACKAGE" "(DEFUN M1 () 3)" "*M2*"
+		      "(DEFSTRUCT M3" (string #\Newline)))
+(test-equal "What was new is now in the file" t
+	    (in-order (files-output) "Nothing has changed"))
+(forget-record)
+(clrhash *files*)
+(load *record-file*)
+(test-equal "It can be loaded too" '(3 2) (in-record "(list (m1) *m2*)"))
+(delete-file *record-file*)
+
+;;; ============================================================
 ;;; Summary
 ;;; ============================================================
 (format t "~%========================================~%")

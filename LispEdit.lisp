@@ -37,7 +37,10 @@
 	   "EDITFNS"
 	   "USE-LISPEDIT"
 	   "DELDEF"
-	   "EDITD"))
+	   "EDITD"
+	   "FILES?"
+	   "SAVEFILES"
+	   "ADDTOFILE"))
 
 ;; DEFVAR, DEFSTRUCT and so on that record what they define.  They are in a
 ;; package of their own so that (USE-PACKAGE "LISPEDIT") has no more name
@@ -2593,9 +2596,47 @@
 	(SETQ AFTER-COMMENT T)))
     (CONCATENATE 'STRING OUT (SUBSEQ TEXT I))))
 
-;; Like FORM-TEXT, but for source.  If COMMENTS is NIL, X has only lists that
-;; look like comments.
-(DEFUN SOURCE-TEXT (X CIRCLE COMMENTS)
+;; A table for the pretty printer in which our DEFUN and so on are printed like
+;; the standard ones
+(DEFVAR *SOURCE-DISPATCH* NIL)
+
+(DEFUN SOURCE-DISPATCH ()
+  (OR *SOURCE-DISPATCH*
+      (LET ((TABLE (COPY-PPRINT-DISPATCH))
+	    (SYMS (LIST 'DEFUN 'DEFMACRO)))
+	(DO-EXTERNAL-SYMBOLS (SYM "LISPEDIT-DEFINERS")
+	  (PUSH SYM SYMS))
+	(DOLIST (SYM SYMS)
+	  (MULTIPLE-VALUE-BIND (FUNCTION FOUND)
+	      (PPRINT-DISPATCH
+	       (LIST (FIND-SYMBOL (SYMBOL-NAME SYM) "COMMON-LISP") 'X NIL NIL)
+	       TABLE)
+	    (AND FOUND
+		 (SET-PPRINT-DISPATCH `(CONS (EQL ,SYM)) FUNCTION 0 TABLE))))
+	(SETQ *SOURCE-DISPATCH* TABLE))))
+
+;; TEXT is that of the form X.  Some Lisps print an empty parameter list as NIL.
+(DEFUN FIX-PARAMETERS (X TEXT)
+  (LET ((START (AND TEXT
+		    (CONSP X)
+		    (CONSP (CDR X))
+		    (CONSP (CDDR X))
+		    (NULL (CADDR X))
+		    (SYMBOLP (CAR X))
+		    (MEMBER (CAR X) '(DEFUN DEFMACRO DEFGENERIC DEFTYPE DEFCLASS
+				      DEFINE-CONDITION)
+			    :TEST #'STRING=)
+		    (LET ((*PRINT-PRETTY* NIL))
+		      (FORMAT NIL "(~S ~S " (CAR X) (CADR X))))))
+    (LET* ((P (AND START (SEARCH START TEXT)))
+	   (N (AND P (+ P (LENGTH START)))))
+      (COND ((AND N
+		  (<= (+ N 3) (LENGTH TEXT))
+		  (STRING-EQUAL "NIL" TEXT :START2 N :END2 (+ N 3)))
+	     (JOIN-TEXT (SUBSEQ TEXT 0 N) "()" (SUBSEQ TEXT (+ N 3))))
+	    (T TEXT)))))
+
+(DEFUN SOURCE-TEXT1 (X CIRCLE COMMENTS)
   (LET ((CIRCLE (OR CIRCLE (CIRCULARP X)))
 	(MARKS NIL))
     (COND ((NOT (AND COMMENTS (HAS-COMMENTS X)))
@@ -2624,6 +2665,12 @@
 			       (JOIN-TEXT (STRING #\Newline)
 					  (COMMENT-LINES (MAPCAR #'CDR (REVERSE MARKS)))
 					  (STRING-LEFT-TRIM '(#\Newline) TEXT)))))))))))
+
+;; Like FORM-TEXT, but for source.  If COMMENTS is NIL, X has only lists that
+;; look like comments.
+(DEFUN SOURCE-TEXT (X CIRCLE COMMENTS)
+  (LET ((*PRINT-PPRINT-DISPATCH* (SOURCE-DISPATCH)))
+    (FIX-PARAMETERS X (SOURCE-TEXT1 X CIRCLE COMMENTS))))
 
 ;;; The record of definitions, from which MAKEFILE writes the text form of a
 ;;; package.
@@ -2660,6 +2707,9 @@
   LITERAL		; true if FORM only has lists that look like comments
   FIRST LAST
   SAVED			; the edit saved by EDITD
+  ;; The file that it belongs to; NIL if it is new; :NONE if it was removed from
+  ;; its file; :MADE if it was made by some other form in a file
+  FILE
   LEAD AFTER)		; text of comments before and after it, or NIL
 
 (DEFVAR *DEFINITIONS* (MAKE-HASH-TABLE :TEST 'EQUAL))
@@ -2716,6 +2766,11 @@
 ;; *LAST-DEFINITION* is the one that was recorded last.
 (DEFVAR *LEAD* NIL)
 (DEFVAR *LAST-DEFINITION* NIL)
+;; While a form is loaded: the definitions recorded by it, latest first, and the
+;; value for EDUNIT-DEFS.
+(DEFVAR *LOADING* NIL)
+(DEFVAR *RECORDED* NIL)
+(DEFVAR *UNIT-DEFS* NIL)
 
 ;; Record the form FORM, which has been evaluated.  A new definition of
 ;; something keeps its place.  The editor itself is not recorded.
@@ -2735,7 +2790,11 @@
 		  (SETF (GETHASH KEY *DEFINITIONS*) D))
 		 ((NOT (AND (STRING= (CAR CODE) (CAR (EDDEF-CODE D)))
 			    (SAME-CODE (CDR CODE) (CDR (EDDEF-CODE D)))))
-		  (SETF (EDDEF-LAST D) (INCF *DEFINITION-COUNT*))))
+		  (SETF (EDDEF-LAST D) (INCF *DEFINITION-COUNT*))
+		  ;; Now it is different from what is made by the file
+		  (AND (NOT *LOADING*)
+		       (EQ (EDDEF-FILE D) ':MADE)
+		       (SETF (EDDEF-FILE D) NIL))))
 	   (SETF (EDDEF-FORM D) FORM
 		 (EDDEF-CODE D) CODE
 		 (EDDEF-LITERAL D) (NOT *COMMENTS*))
@@ -2744,6 +2803,7 @@
 		  (SETF (EDDEF-LEAD D) *LEAD*
 			(EDDEF-AFTER D) NIL)
 		  (SETQ *LEAD* "")))
+	   (PUSH D *RECORDED*)
 	   (SETQ *LAST-DEFINITION* D)))
     ;; The source of a function that is now something else
     (AND (EQ KIND 'FUNCTION)
@@ -2789,6 +2849,64 @@
 	 (RECORD-DEFINITION
 	  (LIST* (CAR FORM) SYM (LIST 'QUOTE (EDCOPY VAL)) (CDDDR FORM))))))
 
+;;; Files.  For each file that was loaded or written, its whole text is kept in
+;;; units, one for each form in it.  So SAVEFILES can write a file again with
+;;; only those definitions replaced that have changed.
+
+(COMMON-LISP:DEFSTRUCT EDFILE
+  PATH FORMAT			; FORMAT is the :EXTERNAL-FORMAT
+  UNITS
+  FOOT)				; the text after the last one
+
+(COMMON-LISP:DEFSTRUCT EDUNIT
+  (GAP "")			; the text before the form
+  (TEXT "")			; that of the form
+  (AFTER "")			; a comment behind it
+  FORM				; with comments
+  REST				; comments in TEXT that are not in FORM
+  IN OUT			; the packages before and after it
+  ;; ((definition . source) ...).  Source is the part of FORM that made the
+  ;; definition, as it was then.
+  DEFS)
+
+(DEFVAR *FILES* (MAKE-HASH-TABLE :TEST 'EQUAL))
+
+(DEFUN FILE-PATH (FNAME)
+  (NAMESTRING (TRUENAME FNAME)))
+
+;; FILE, which was just loaded or written, replaces what was known about it.  If
+;; it was LOADED, a definition belongs only to the last unit that made it.
+;; Others, also those in other files, are left as they are from then on.
+(DEFUN REGISTER-FILE (FILE LOADED)
+  (LET* ((PATH (EDFILE-PATH FILE))
+	 (OLD (GETHASH PATH *FILES*))
+	 (OWNERS (MAKE-HASH-TABLE :TEST 'EQ)))
+    (DOLIST (U (EDFILE-UNITS FILE))
+      (DOLIST (P (EDUNIT-DEFS U))
+	(SETF (GETHASH (CAR P) OWNERS) U)
+	(SETF (EDDEF-FILE (CAR P)) PATH)))
+    (FLET ((DISOWN (U)
+	     (SETF (EDUNIT-DEFS U)
+		   (REMOVE-IF #'(LAMBDA (P)
+				  (LET ((OWNER (GETHASH (CAR P) OWNERS)))
+				    (AND OWNER
+					 (NOT (EQ OWNER U)))))
+			      (EDUNIT-DEFS U)))))
+      ;; What is not in the file any more was removed from it on purpose
+      (AND OLD
+	   (DOLIST (U (EDFILE-UNITS OLD))
+	     (DOLIST (P (EDUNIT-DEFS U))
+	       (AND (NOT (GETHASH (CAR P) OWNERS))
+		    (EQUAL PATH (EDDEF-FILE (CAR P)))
+		    (SETF (EDDEF-FILE (CAR P)) ':NONE)))))
+      (SETF (GETHASH PATH *FILES*) FILE)
+      (AND LOADED
+	   (MAPHASH #'(LAMBDA (K F)
+			(DECLARE (IGNORE K))
+			(MAPC #'DISOWN (EDFILE-UNITS F)))
+		    *FILES*)))
+    FILE))
+
 ;; Evaluate the form X read from a file, and record what it defines.  SOURCE is
 ;; the same with comments.
 (DEFUN LOAD-FORM (X SOURCE)
@@ -2811,14 +2929,24 @@
 			((> N 0) (DECF N))
 			(T (SETQ VALUE (LOAD-FORM (POP FORMS) S))))))
 	   VALUE))
-	((AND (DEFINER-KIND X)
-	      (MEMBER (SYMBOL-PACKAGE (CAR X))
-		      (LIST (FIND-PACKAGE "LISPEDIT")
-			    (FIND-PACKAGE "LISPEDIT-DEFINERS"))))
-	 ;; It removes the comments itself
-	 (EVAL SOURCE))
-	(T (PROG1 (EVAL X)
-	     (RECORD-STANDARD SOURCE)))))
+	(T (LET* ((OURS (AND (DEFINER-KIND X)
+			     (MEMBER (SYMBOL-PACKAGE (CAR X))
+				     (LIST (FIND-PACKAGE "LISPEDIT")
+					   (FIND-PACKAGE "LISPEDIT-DEFINERS")))))
+		  (*RECORDED* NIL)
+		  ;; Ours remove the comments themselves
+		  (VALUE (EVAL (COND (OURS SOURCE)
+				     (T X)))))
+	     (OR OURS
+		 (RECORD-STANDARD SOURCE))
+	     (AND *RECORDED*
+		  (DEFINER-KIND X)
+		  (PUSH (CONS (POP *RECORDED*) SOURCE) *UNIT-DEFS*))
+	     (DOLIST (D *RECORDED*)
+	       (SETF (EDDEF-FILE D) ':MADE))
+	     (DOLIST (P *UNIT-DEFS*)
+	       (SETF (EDDEF-FILE (CAR P)) *LOADING*))
+	     VALUE))))
 
 ;; Return the comments in TEXT from I on, as text, and the position of what
 ;; follows them.
@@ -2845,6 +2973,29 @@
 		  (T ""))
 	    I)))
 
+;; True if the feature expression X holds
+(DEFUN FEATURE-P (X)
+  (COND ((NLISTP X) (MEMBER X *FEATURES*))
+	((STRING= (CAR X) "NOT") (NOT (FEATURE-P (CADR X))))
+	((STRING= (CAR X) "AND") (EVERY #'FEATURE-P (CDR X)))
+	(T (SOME #'FEATURE-P (CDR X)))))
+
+;; If there is a form at I in TEXT that #+ or #- makes the reader skip, return
+;; the position after it, else NIL
+(DEFUN SKIPPED-FORM-END (TEXT I)
+  (AND (< (+ I 2) (LENGTH TEXT))
+       (EQL (CHAR TEXT I) #\#)
+       (FIND (CHAR TEXT (1+ I)) "+-")
+       (IGNORE-ERRORS
+	(MULTIPLE-VALUE-BIND (FEATURE P)
+	    (LET ((*PACKAGE* (FIND-PACKAGE "KEYWORD")))
+	      (READ-FROM-STRING TEXT T NIL :START (+ I 2) :PRESERVE-WHITESPACE T))
+	  (AND (EQ (NOT (FEATURE-P FEATURE))
+		   (EQL (CHAR TEXT (1+ I)) #\+))
+	       (LET ((*READ-SUPPRESS* T))
+		 (NTH-VALUE 1 (READ-FROM-STRING TEXT T NIL :START P
+						:PRESERVE-WHITESPACE T))))))))
+
 (DEFUN READ-ALL (S)
   (WITH-OUTPUT-TO-STRING (OUT)
     (LET ((BUFFER (MAKE-STRING 4096)))
@@ -2862,8 +3013,12 @@
   (WITH-OPEN-FILE (S FNAME :DIRECTION :INPUT
 		     :IF-DOES-NOT-EXIST (AND IF-DOES-NOT-EXIST :ERROR)
 		     :EXTERNAL-FORMAT EXTERNAL-FORMAT)
-    (PROG (TEXT EXP VALUE START USUAL MOVED
+    (PROG (TEXT EXP VALUE START USUAL MOVED UNITS IN
 	   (POS 0)
+	   (END 0)			; of the last unit
+	   (*LOADING* (AND S (FILE-PATH FNAME)))
+	   (*RECORDED* NIL)
+	   (*UNIT-DEFS* NIL)
 	   ;; IN-PACKAGE in the file must not have any effect afterwards
 	   (*PACKAGE* *PACKAGE*)
 	   (*READTABLE* *READTABLE*)
@@ -2879,10 +3034,14 @@
      (SETQ START POS)
      (SETQ USUAL (USUAL-COMMENTS-P))
      (COND (USUAL
-	    (MULTIPLE-VALUE-BIND (LEAD NEXT)
-		(LEADING-COMMENTS TEXT POS)
-	      (SETQ *LEAD* (CONCATENATE 'STRING *LEAD* LEAD))
-	      (SETQ START NEXT))))
+	    (LOOP
+	      (MULTIPLE-VALUE-BIND (LEAD NEXT)
+		  (LEADING-COMMENTS TEXT START)
+		(SETQ *LEAD* (CONCATENATE 'STRING *LEAD* LEAD))
+		(SETQ START NEXT)
+		(SETQ NEXT (SKIPPED-FORM-END TEXT START))
+		(OR NEXT (RETURN))
+		(SETQ START NEXT)))))
      ;; S itself can't occur in the file
      (MULTIPLE-VALUE-SETQ (EXP POS)
        (READ-FROM-STRING TEXT NIL S :START START :PRESERVE-WHITESPACE T))
@@ -2898,7 +3057,13 @@
 		 (WARN "LOAD had to put these comments before the definition that they are in:~
 ~{~%  ~A~}"
 		       (MAPCAR #'CADR (REVERSE MOVED))))
+	    (REGISTER-FILE (MAKE-EDFILE :PATH *LOADING* :FORMAT EXTERNAL-FORMAT
+					:UNITS (NREVERSE UNITS)
+					:FOOT (SUBSEQ TEXT END))
+			   T)
 	    (RETURN T)))
+     (SETQ IN *PACKAGE*)
+     (SETQ *UNIT-DEFS* NIL)
      (MULTIPLE-VALUE-BIND (SOURCE REST)
 	 (COND (USUAL (ADD-COMMENTS EXP (SUBSEQ TEXT START POS)))
 	       (T EXP))
@@ -2906,7 +3071,8 @@
        (SETQ MOVED (REVAPPEND REST MOVED))
        (LET ((LAST *LAST-DEFINITION*)
 	     ;; Lists in the code itself may look like comments
-	     (*COMMENTS* (NOT (HAS-COMMENTS EXP))))
+	     (*COMMENTS* (NOT (HAS-COMMENTS EXP)))
+	     (FORM-END POS))
 	 (SETQ VALUE (LOAD-FORM EXP SOURCE))
 	 ;; A comment after it on the same line
 	 (LET ((P (POSITION-IF-NOT #'BLANKP TEXT :START POS)))
@@ -2916,7 +3082,15 @@
 		  (SETF (EDDEF-AFTER *LAST-DEFINITION*)
 			(JOIN-TEXT "  " (SUBSEQ TEXT P (LINE-END TEXT P))
 				   (STRING #\Newline)))
-		  (SETQ POS (LINE-END TEXT P)))))))
+		  (SETQ POS (LINE-END TEXT P)))))
+	 (PUSH (MAKE-EDUNIT :GAP (SUBSEQ TEXT END START)
+			    :TEXT (SUBSEQ TEXT START FORM-END)
+			    :AFTER (SUBSEQ TEXT FORM-END POS)
+			    :FORM SOURCE :REST REST
+			    :IN IN :OUT *PACKAGE*
+			    :DEFS (REVERSE *UNIT-DEFS*))
+	       UNITS)
+	 (SETQ END POS)))
      (AND PRINT
 	  (FORMAT T "~&~S~%" VALUE))
      (GO LOOP))))
@@ -2994,6 +3168,10 @@
 	       X)
     (NREVERSE RESULT)))
 
+(DEFUN PLAIN-DEFINITION-P (D)
+  (AND (MEMBER (EDDEF-KIND D) '(FUNCTION METHOD))
+       (NOT (STRING= (CAR (EDDEF-FORM D)) 'DEFMACRO))))
+
 ;; The definitions of the package PKG in the order in which to write them.
 ;; That is the order in which they were first made.  But if one was changed
 ;; after others that come later were made, it may need these to be loaded, so
@@ -3008,20 +3186,17 @@
 		 (AND (EQ PKG (EDDEF-PACKAGE D))
 		      (PUSH D ALL)))
 	     *DEFINITIONS*)
-    (LABELS ((PLAINP (D)
-	       (AND (MEMBER (EDDEF-KIND D) '(FUNCTION METHOD))
-		    (NOT (STRING= (CAR (EDDEF-FORM D)) 'DEFMACRO))))
-	     (VISIT (D RUNS)
+    (LABELS ((VISIT (D RUNS)
 	       (COND ((NOT (GETHASH D DONE))
 		      (SETF (GETHASH D DONE) T)
-		      (LET ((RUNS (OR RUNS (NOT (PLAINP D)))))
+		      (LET ((RUNS (OR RUNS (NOT (PLAIN-DEFINITION-P D)))))
 			(DOLIST (SYM (SYMBOLS-IN (CDR (DEFINITION-FORM D))))
 			  (DOLIST (KIND '(TYPE VARIABLE FUNCTION))
 			    (LET ((N (GETHASH (LIST KIND SYM) *DEFINITIONS*)))
 			      (AND N
 				   (EQ PKG (EDDEF-PACKAGE N))
 				   (< (EDDEF-FIRST D) (EDDEF-FIRST N) (EDDEF-LAST D))
-				   (OR RUNS (NOT (PLAINP N)))
+				   (OR RUNS (NOT (PLAIN-DEFINITION-P N)))
 				   (VISIT N RUNS))))))
 		      (PUSH D RESULT)))))
       (DOLIST (D (SORT ALL #'< :KEY #'EDDEF-FIRST))
@@ -3163,6 +3338,17 @@
     (PRINC P *QUERY-IO*))
   (TERPRI *QUERY-IO*))
 
+;; Ask a question that is answered by Y or N.  Y-OR-N-P ignores input that is
+;; already there in some Lisps.
+(DEFUN EDASK (QUESTION)
+  (LOOP
+    (FORMAT *QUERY-IO* "~&~A (Y or N) " QUESTION)
+    (FINISH-OUTPUT *QUERY-IO*)
+    (LET ((ANSWER (STRING-TRIM " " (READ-LINE *QUERY-IO*))))
+      (COND ((STRING= ANSWER ""))
+	    ((CHAR-EQUAL (CHAR ANSWER 0) #\Y) (RETURN T))
+	    ((CHAR-EQUAL (CHAR ANSWER 0) #\N) (RETURN NIL))))))
+
 ;; Let the user choose one of the definitions DS.  Returns NIL if none is chosen.
 (DEFUN CHOOSE-DEFINITION (DS)
   (COND ((NULL (CDR DS)) (CAR DS))
@@ -3188,7 +3374,7 @@
 			(EDSAY "ERROR: " C)
 			(COND ((AND R
 				    (NOT (MEMBER R OUTER))
-				    (Y-OR-N-P "DEFINE IT ANYWAY?"))
+				    (EDASK "DEFINE IT ANYWAY?"))
 			       (INVOKE-RESTART R))
 			      (T (RETURN NIL)))))))
 	(EVAL FORM)
@@ -3270,6 +3456,11 @@
 			       (NOT (SAME-CODE (CDR CODE) (CDR OLD)))
 			       (STRUCT-USERS D))))
 	       (RECORD-STANDARD FORM)
+	       ;; A new one goes into the same file
+	       (LET ((N (GETHASH (DEFINITION-KEY CODE) *DEFINITIONS*)))
+		 (AND N
+		      (NULL (EDDEF-FILE N))
+		      (SETF (EDDEF-FILE N) (EDDEF-FILE D))))
 	       (MAPC #'DEFINE-AGAIN USERS))
 	     T))))
 
@@ -3378,26 +3569,49 @@
 		       (T (FORM-TEXT (PACKAGE-FORM PKG) NIL)))
 		 (FORM-TEXT (LIST 'IN-PACKAGE (PACKAGE-NAME PKG)) NIL))))
 
-;; The text TEXT of the definition D with the comments around it
-(DEFUN DEFINITION-TEXT (D TEXT)
-  (LET ((TEXT (STRING-TRIM '(#\Newline #\Space) TEXT)))
-    (JOIN-TEXT (STRING #\Newline) (EDDEF-LEAD D) TEXT
-	       (OR (EDDEF-AFTER D) (STRING #\Newline)))))
+(DEFUN FILE-TEXT (FILE)
+  (WITH-OUTPUT-TO-STRING (S)
+    (DOLIST (U (EDFILE-UNITS FILE))
+      (WRITE-STRING (EDUNIT-GAP U) S)
+      (WRITE-STRING (EDUNIT-TEXT U) S)
+      (WRITE-STRING (EDUNIT-AFTER U) S))
+    (WRITE-STRING (EDFILE-FOOT FILE) S)))
 
-;; All of the text is produced before the file is opened, so that an error
-;; can't damage an existing file.
-(DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
-  (LET* ((PKG (FIND-PACKAGE PKG))
-	 (SELF (EQ PKG (FIND-PACKAGE "LISPEDIT")))
-	 ;; The package setup is only for this package.  It would break others.
-	 (SPECIAL-FORMS (AND SELF *PACKAGE-SPECIAL*))
-	 (DEFINITIONS (ORDERED-DEFINITIONS PKG))
-	 (IMPLIED (MAPCAN #'IMPLIED-FUNCTIONS DEFINITIONS))
-	 ;; The file starts with IN-PACKAGE
-	 (*PACKAGE* (COND (SELF *PACKAGE*)
-			  (T PKG)))
-	 VARS MACROS FNS SETF-FNS COMMANDS TEXT NOT-SAVED LATER)
-    ;; What was not recorded is found by looking at all symbols
+(DEFUN ALL-DEFINITIONS ()
+  (LET ((ALL NIL))
+    (MAPHASH #'(LAMBDA (KEY D)
+		 (DECLARE (IGNORE KEY))
+		 (PUSH D ALL))
+	     *DEFINITIONS*)
+    (SORT ALL #'< :KEY #'EDDEF-FIRST)))
+
+;; All known files, sorted
+(DEFUN ALL-FILES ()
+  (LET ((FILES NIL))
+    (MAPHASH #'(LAMBDA (K F)
+		 (DECLARE (IGNORE K))
+		 (PUSH F FILES))
+	     *FILES*)
+    (SORT FILES #'STRING< :KEY #'EDFILE-PATH)))
+
+;; The unit for the definition D with the source FORM, whose text is TEXT
+(DEFUN DEFINITION-UNIT (D FORM TEXT)
+  (MAKE-EDUNIT :GAP (JOIN-TEXT (STRING #\Newline) (EDDEF-LEAD D))
+	       :TEXT (STRING-TRIM '(#\Newline #\Space) TEXT)
+	       :AFTER (OR (EDDEF-AFTER D) (STRING #\Newline))
+	       :FORM FORM
+	       :IN *PACKAGE* :OUT *PACKAGE*
+	       :DEFS (LIST (CONS D FORM))))
+
+;; What was not recorded in the package PKG, found by looking at all symbols.
+;; Returns lists of variables, macros, functions, names of SETF functions, and
+;; edit commands.
+(DEFUN UNRECORDED (PKG)
+  (LET ((IMPLIED NIL)
+	VARS MACROS FNS SETF-FNS COMMANDS)
+    (DOLIST (D (ALL-DEFINITIONS))
+      (AND (EQ PKG (EDDEF-PACKAGE D))
+	   (SETQ IMPLIED (NCONC (IMPLIED-FUNCTIONS D) IMPLIED))))
     (FLET ((RECORDEDP (KIND NAME)
 	     (GETHASH (LIST KIND NAME) *DEFINITIONS*)))
       (DO-ALL-SYMBOLS (SYM)
@@ -3427,6 +3641,23 @@
 		 (OR (GET SYM 'SETF-FNCELL)
 		     (NOT (MEMBER NAME IMPLIED :TEST #'EQUAL)))
 		 (PUSHNEW SYM SETF-FNS))))))
+    (VALUES VARS MACROS FNS SETF-FNS COMMANDS)))
+
+;; All of the text is produced before the file is opened, so that an error
+;; can't damage an existing file.
+(DEFUN MAKEFILE (FNAME &OPTIONAL (PKG *PACKAGE*))
+  (LET* ((PKG (FIND-PACKAGE PKG))
+	 (SELF (EQ PKG (FIND-PACKAGE "LISPEDIT")))
+	 ;; The package setup is only for this package.  It would break others.
+	 (SPECIAL-FORMS (AND SELF *PACKAGE-SPECIAL*))
+	 (DEFINITIONS (ORDERED-DEFINITIONS PKG))
+	 ;; The file starts with IN-PACKAGE
+	 (*PACKAGE* (COND (SELF *PACKAGE*)
+			  (T PKG)))
+	 ;; TEXT is a list of strings and units
+	 VARS MACROS FNS SETF-FNS COMMANDS TEXT NOT-SAVED LATER)
+    (MULTIPLE-VALUE-SETQ (VARS MACROS FNS SETF-FNS COMMANDS)
+      (UNRECORDED PKG))
     (FLET ((ADD (SYM FORM CIRCLE &OPTIONAL SOURCE)
 	     (LET ((FT (AND FORM
 			    (COND (SOURCE (SOURCE-TEXT FORM CIRCLE T))
@@ -3455,7 +3686,7 @@
 	       (FT (AND FORM
 			(SOURCE-TEXT FORM (EQ (EDDEF-KIND D) 'VARIABLE)
 				     (NOT (EDDEF-LITERAL D))))))
-	  (COND (FT (PUSH (DEFINITION-TEXT D FT) TEXT))
+	  (COND (FT (PUSH (DEFINITION-UNIT D FORM FT) TEXT))
 		(FORM (PUSH (OR (EDDEF-NAME D) (CAR FORM)) NOT-SAVED)))))
       (DOLIST (SYM FNS)
 	(ADD SYM (SOURCE-FORM SYM 'LAMBDA) NIL T))
@@ -3469,14 +3700,380 @@
 	   (ADD '*PACKAGE-SPECIAL*
 		`(DEFPARAMETER *PACKAGE-SPECIAL* ',*PACKAGE-SPECIAL*)
 		NIL)))
-    (WITH-OPEN-FILE (S FNAME :DIRECTION :OUTPUT :IF-EXISTS :SUPERSEDE :IF-DOES-NOT-EXIST :CREATE)
-      (DOLIST (FT (REVERSE TEXT))
-	(WRITE-STRING FT S)))
+    (LET ((UNITS (MAPCAR #'(LAMBDA (X)
+			     (COND ((STRINGP X)
+				    (MAKE-EDUNIT :TEXT X :FORM T :IN PKG :OUT PKG))
+				   (T X)))
+			 (REVERSE TEXT))))
+      (WITH-OPEN-FILE (S FNAME :DIRECTION :OUTPUT :IF-EXISTS :SUPERSEDE :IF-DOES-NOT-EXIST :CREATE)
+	(WRITE-STRING (FILE-TEXT (MAKE-EDFILE :UNITS UNITS :FOOT "")) S))
+      ;; Now the definitions belong to this file, unless it is only a copy of what
+      ;; is in others
+      (LET ((PATH (FILE-PATH FNAME)))
+	(COND ((OR SELF
+		   (SOME #'(LAMBDA (D)
+			     (AND (STRINGP (EDDEF-FILE D))
+				  (NOT (EQUAL PATH (EDDEF-FILE D)))))
+			 DEFINITIONS)))
+	      (T (REGISTER-FILE (MAKE-EDFILE :PATH PATH :FORMAT :DEFAULT
+					     :UNITS UNITS :FOOT "")
+				NIL)))))
     (AND NOT-SAVED
 	 (WARN "MAKEFILE did not save these, because their source is not known or ~
 their value can't be written to a file:~{ ~S~}"
 	       (REVERSE NOT-SAVED)))
     FNAME))
+
+;; The source that is now to be in the file PATH for P, an element of
+;; EDUNIT-DEFS, or NIL if it was deleted or moved to another file
+(DEFUN PAIR-SOURCE (P PATH)
+  (LET ((D (CAR P)))
+    (AND (EQ D (GETHASH (DEFINITION-KEY (EDDEF-CODE D)) *DEFINITIONS*))
+	 (EQUAL PATH (EDDEF-FILE D))
+	 (DEFINITION-FORM D))))
+
+(DEFUN PAIR-CHANGED (P PATH)
+  (LET ((NOW (PAIR-SOURCE P PATH)))
+    (NOT (AND NOW
+	      (STRING= (CAR NOW) (CADR P))
+	      (SAME-CODE (CDR NOW) (CDDR P))))))
+
+(DEFUN UNIT-CHANGED (U PATH)
+  (SOME #'(LAMBDA (P) (PAIR-CHANGED P PATH)) (EDUNIT-DEFS U)))
+
+;; The file where D goes: the one that was set or, for a new definition, the
+;; only file with definitions of the same package.  Otherwise NIL.
+(DEFUN TARGET-FILE (D)
+  (COND ((EDDEF-FILE D)
+	 (AND (STRINGP (EDDEF-FILE D))
+	      (GETHASH (EDDEF-FILE D) *FILES*)))
+	(T (LET ((FOUND NIL))
+	     (DOLIST (F (ALL-FILES))
+	       (AND (SOME #'(LAMBDA (U)
+			      (SOME #'(LAMBDA (P)
+					(EQ (EDDEF-PACKAGE D)
+					    (EDDEF-PACKAGE (CAR P))))
+				    (EDUNIT-DEFS U)))
+			  (EDFILE-UNITS F))
+		    (PUSH F FOUND)))
+	     (AND FOUND
+		  (NULL (CDR FOUND))
+		  (CAR FOUND))))))
+
+;; The definitions that go into FILE but are not in it yet
+(DEFUN NEW-DEFINITIONS (FILE)
+  (REMOVE-IF-NOT
+   #'(LAMBDA (D)
+       (AND (EQ FILE (TARGET-FILE D))
+	    (DEFINITION-FORM D)
+	    (NOTANY #'(LAMBDA (U) (ASSOC D (EDUNIT-DEFS U)))
+		    (EDFILE-UNITS FILE))))
+   (ALL-DEFINITIONS)))
+
+;; Put the definitions that SPEC means into the file FNAME, which need not
+;; exist yet.  SAVEFILES will write it.  Returns SPEC, or NIL if there are none.
+(DEFUN ADDTOFILE (SPEC FNAME)
+  (LET ((FOUND (FIND-DEFINITIONS SPEC))
+	(PATH (COND ((PROBE-FILE FNAME) (FILE-PATH FNAME))
+		    (T (NAMESTRING (MERGE-PATHNAMES FNAME))))))
+    (COND ((NULL FOUND) NIL)
+	  ((AND (PROBE-FILE FNAME)
+		(NOT (GETHASH PATH *FILES*)))
+	   (ERROR "~A exists, but was not loaded with the LOAD of LispEdit" PATH))
+	  (T (OR (GETHASH PATH *FILES*)
+		 (SETF (GETHASH PATH *FILES*)
+		       (MAKE-EDFILE :PATH PATH :FORMAT :DEFAULT :FOOT (STRING #\Newline))))
+	     (DOLIST (D FOUND)
+	       (SETF (EDDEF-FILE D) PATH))
+	     SPEC))))
+
+;; Print what has changed since the files were loaded or written.  Returns a
+;; list of the files that SAVEFILES would write.
+(DEFUN FILES? ()
+  (LET ((FILES NIL)
+	(PACKAGES NIL)
+	(NONE NIL)
+	(UNRECORDED NIL))
+    (FLET ((SHOW (WHAT SPECS)
+	     (DOLIST (S SPECS)
+	       (FORMAT T "~&  ~A ~S~%" WHAT S))))
+      (DOLIST (F (ALL-FILES))
+	(LET ((PATH (EDFILE-PATH F))
+	      (NEW (NEW-DEFINITIONS F))
+	      (CHANGED NIL)
+	      (REMOVED NIL))
+	  (DOLIST (U (EDFILE-UNITS F))
+	    (DOLIST (P (EDUNIT-DEFS U))
+	      (PUSHNEW (EDDEF-PACKAGE (CAR P)) PACKAGES)
+	      (COND ((NULL (PAIR-SOURCE P PATH))
+		     (PUSH (DEFINITION-SPEC (CAR P)) REMOVED))
+		    ((PAIR-CHANGED P PATH)
+		     (PUSH (DEFINITION-SPEC (CAR P)) CHANGED)))))
+	  (COND ((OR NEW CHANGED REMOVED)
+		 (PUSH PATH FILES)
+		 (FORMAT T "~&~A~%" PATH)
+		 (SHOW "CHANGED" (REVERSE CHANGED))
+		 (SHOW "NEW    " (MAPCAR #'DEFINITION-SPEC NEW))
+		 (SHOW "REMOVED" (REVERSE REMOVED))))))
+      (DOLIST (D (ALL-DEFINITIONS))
+	(AND (NULL (TARGET-FILE D))
+	     (NOT (EQ (EDDEF-FILE D) ':MADE))
+	     (DEFINITION-FORM D)
+	     (PUSH (DEFINITION-SPEC D) NONE)))
+      (COND (NONE
+	     (FORMAT T "~&In no file (see ADDTOFILE), or in one that was not loaded completely:~%")
+	     (SHOW "       " (REVERSE NONE))))
+      (DOLIST (PKG PACKAGES)
+	(MULTIPLE-VALUE-BIND (VARS MACROS FNS SETF-FNS)
+	    (UNRECORDED PKG)
+	  (SETQ UNRECORDED (APPEND UNRECORDED VARS MACROS FNS
+				   (MAPCAR #'(LAMBDA (S) (LIST 'SETF S)) SETF-FNS)))))
+      (COND (UNRECORDED
+	     (FORMAT T "~&Not recorded, so not written by SAVEFILES:~%")
+	     (SHOW "       " UNRECORDED)))
+      (OR FILES NONE UNRECORDED
+	  (FORMAT T "~&Nothing has changed.~%"))
+      (NREVERSE FILES))))
+
+;; The units of FILE, with new ones for new definitions, in the order in which
+;; to write them.  As in ORDERED-DEFINITIONS, what a changed or new one needs is
+;; put before it.
+(DEFUN ORDERED-UNITS (FILE)
+  (LET* ((PATH (EDFILE-PATH FILE))
+	 (UNITS (APPEND (EDFILE-UNITS FILE)
+			(MAPCAR #'(LAMBDA (D)
+				   (SETF (EDDEF-FILE D) PATH)
+				   (MAKE-EDUNIT :IN (EDDEF-PACKAGE D)
+						:OUT (EDDEF-PACKAGE D)
+						:DEFS (LIST (LIST D))))
+				(NEW-DEFINITIONS FILE))))
+	 (OWNERS (MAKE-HASH-TABLE :TEST 'EQ))
+	 (DONE (MAKE-HASH-TABLE :TEST 'EQ))
+	 (RESULT NIL))
+    (DOLIST (U UNITS)
+      (DOLIST (P (EDUNIT-DEFS U))
+	 (SETF (GETHASH (CAR P) OWNERS) U)))
+    (LABELS ((VISIT (U PULLED RUNS)
+	       (COND ((NOT (GETHASH U DONE))
+		      (SETF (GETHASH U DONE) T)
+		      (AND (OR PULLED
+			       (NULL (EDUNIT-FORM U))
+			       (UNIT-CHANGED U PATH))
+			   (DOLIST (P (EDUNIT-DEFS U))
+			     (NEEDS (CAR P) RUNS)))
+		      (PUSH U RESULT))))
+	     (NEEDS (D RUNS)
+	       (LET ((RUNS (OR RUNS (NOT (PLAIN-DEFINITION-P D)))))
+		 (DOLIST (SYM (SYMBOLS-IN (CDR (DEFINITION-FORM D))))
+		   (DOLIST (KIND '(TYPE VARIABLE FUNCTION))
+		     (LET* ((N (GETHASH (LIST KIND SYM) *DEFINITIONS*))
+			    (U (AND N (GETHASH N OWNERS))))
+		       (AND U
+			    (OR RUNS (NOT (PLAIN-DEFINITION-P N)))
+			    (VISIT U T RUNS))))))))
+      (DOLIST (U UNITS)
+	(VISIT U NIL NIL)))
+    (NREVERSE RESULT)))
+
+;; The form of the unit U with the definitions in it as they are now
+(DEFUN REBUILD-FORM (U PATH)
+  (LABELS ((NEW (X)
+	     (LET ((P (RASSOC X (EDUNIT-DEFS U) :TEST #'EQ)))
+	       (COND (P (LET ((NOW (PAIR-SOURCE P PATH)))
+			  (COND ((NULL NOW) NIL)
+				((PAIR-CHANGED P PATH) (LIST NOW))
+				(T (LIST X)))))
+		     ((AND (CONSP X)
+			   (MEMBER (CAR X) '(PROGN EVAL-WHEN)))
+		      (LIST (CONS (CAR X) (MAPCAN #'NEW (CDR X)))))
+		     (T (LIST X))))))
+    (CAR (NEW (EDUNIT-FORM U)))))
+
+;; True if the text of a form has only lower case letters in its first name
+(DEFUN LOWER-CASE-TEXT-P (TEXT)
+  (LET* ((START (POSITION-IF #'ALPHA-CHAR-P TEXT))
+	 (END (AND START
+		   (POSITION-IF #'WHITEP TEXT :START START))))
+    (AND START
+	 (NOTANY #'UPPER-CASE-P (SUBSEQ TEXT START END)))))
+
+;; The part of FORM that defines the same as X
+(DEFUN FIND-SOURCE (X FORM)
+  (COND ((NLISTP FORM) NIL)
+	((AND (DEFINER-KIND FORM)
+	      (STRING= (CAR X) (CAR FORM))
+	      (SAME-CODE (CDR X) (CDR FORM)))
+	 FORM)
+	((MEMBER (CAR FORM) '(PROGN EVAL-WHEN))
+	 (SOME #'(LAMBDA (F) (FIND-SOURCE X F)) (CDR FORM)))))
+
+;; Return the unit to write for U, which was changed or is new, or NIL if nothing
+;; is left of it
+(DEFUN NEW-UNIT (U PATH)
+  (LET* ((*PACKAGE* (EDUNIT-IN U))
+	 (D (CAAR (EDUNIT-DEFS U)))
+	 (NEW (NULL (EDUNIT-FORM U)))
+	 (FORM (COND (NEW (DEFINITION-FORM D))
+		     (T (REBUILD-FORM U PATH))))
+	 (ONLY (DEFINER-KIND FORM))
+	 (TEXT (AND FORM
+		    (SOURCE-TEXT FORM (EQ ONLY 'VARIABLE)
+				 (NOT (AND ONLY (EDDEF-LITERAL D)))))))
+    (COND ((NULL FORM) NIL)
+	  ((NULL TEXT)
+	   (ERROR "~S can't be written to a file" (DEFINITION-SPEC D)))
+	  (T (MAKE-EDUNIT :GAP (JOIN-TEXT (COND (NEW (EDDEF-LEAD D))
+						(T (EDUNIT-GAP U)))
+					  (COMMENT-LINES (EDUNIT-REST U)))
+			  :TEXT (STRING-TRIM '(#\Newline #\Space) TEXT)
+			  :AFTER (EDUNIT-AFTER U)
+			  :FORM FORM
+			  :IN (EDUNIT-IN U)
+			  :OUT (EDUNIT-OUT U)
+			  :DEFS (MAPCAN
+				 #'(LAMBDA (P)
+				     (LET ((NOW (PAIR-SOURCE P PATH)))
+				       (COND ((NULL NOW) NIL)
+					     (ONLY (LIST (CONS (CAR P) FORM)))
+					     ((PAIR-CHANGED P PATH)
+					      ;; It is in FORM
+					      (LIST (CONS (CAR P)
+							  (FIND-SOURCE NOW FORM))))
+					     (T (LIST P)))))
+				 (EDUNIT-DEFS U)))))))
+
+;; True if TEXT has something that is lost when the form in it is written anew
+(DEFUN CONDITIONAL-TEXT-P (TEXT)
+  (OR (SEARCH "#+" TEXT)
+      (SEARCH "#-" TEXT)
+      (SEARCH "#." TEXT)))
+
+;; The part of the text GAP before a deleted definition that stays: everything
+;; but the comment right before it.  If there are also skipped forms, all of it
+;; stays.
+(DEFUN GAP-WITHOUT-COMMENT (GAP)
+  (LET ((P (SEARCH (FORMAT NIL "~%~%") GAP :FROM-END T)))
+    (COND ((AND P (FIND-IF-NOT #'WHITEP GAP :END P)
+		(NOT (CONDITIONAL-TEXT-P (SUBSEQ GAP P))))
+	   (SUBSEQ GAP 0 P))
+	  ((CONDITIONAL-TEXT-P GAP) GAP)
+	  (T ""))))
+
+;; Return FILE as it should be now
+(DEFUN UPDATED-FILE (FILE)
+  (LET* ((PATH (EDFILE-PATH FILE))
+	 (OLD (EDFILE-UNITS FILE))
+	 (PKG (COND (OLD (EDUNIT-IN (CAR OLD)))
+		    (T NIL)))
+	 (SAMPLE (FIND-IF #'EDUNIT-DEFS OLD))
+	 (*PRINT-CASE* (COND ((NULL SAMPLE) *PRINT-CASE*)
+			     ((LOWER-CASE-TEXT-P (EDUNIT-TEXT SAMPLE)) ':DOWNCASE)
+			     (T ':UPCASE)))
+	 (PENDING "")			; text left from deleted units
+	 (RESULT NIL))
+    (LABELS ((PUT (U)
+	       (SETF (EDUNIT-GAP U) (JOIN-TEXT PENDING (EDUNIT-GAP U)))
+	       (SETQ PENDING "")
+	       (PUSH U RESULT)
+	       (SETQ PKG (EDUNIT-OUT U)))
+	     ;; What to write for an empty line after what is there
+	     (SPACE ()
+	       (LET ((U (CAR RESULT)))
+		 (COND ((NULL U) "")
+		       (T (LET ((TEXT (JOIN-TEXT (EDUNIT-TEXT U) (EDUNIT-AFTER U))))
+			    (COND ((EQL (CHAR TEXT (1- (LENGTH TEXT))) #\Newline)
+				   (STRING #\Newline))
+				  (T (FORMAT NIL "~%~%"))))))))
+	     (ENTER (P)
+	       (COND ((NOT (EQ P PKG))
+		      (PUT (MAKE-EDUNIT
+			    :GAP (SPACE)
+			    :TEXT (FORMAT NIL "(~A ~S)"
+					  (COND ((EQ *PRINT-CASE* ':DOWNCASE) "in-package")
+						(T "IN-PACKAGE"))
+					  (PACKAGE-NAME P))
+			    :FORM (LIST 'IN-PACKAGE (PACKAGE-NAME P))
+			    :IN (OR PKG P)
+			    :OUT P))))))
+      (DOLIST (U (ORDERED-UNITS FILE))
+	(LET ((NEW (NULL (EDUNIT-FORM U))))
+	  (COND ((AND (NOT NEW)
+		      (NOT (UNIT-CHANGED U PATH)))
+		 (ENTER (EDUNIT-IN U))
+		 (PUT (COPY-EDUNIT U)))
+		(T (LET ((N (LET ((*PRINT-CASE*
+				    (COND (NEW *PRINT-CASE*)
+					  ((LOWER-CASE-TEXT-P (EDUNIT-TEXT U)) ':DOWNCASE)
+					  (T ':UPCASE))))
+			      (NEW-UNIT U PATH))))
+		     (COND ((NULL N)
+			    (SETQ PENDING
+				  (JOIN-TEXT PENDING
+					     (GAP-WITHOUT-COMMENT (EDUNIT-GAP U)))))
+			   (T (ENTER (EDUNIT-IN U))
+			      (AND NEW
+				   (SETF (EDUNIT-GAP N)
+					 (JOIN-TEXT (SPACE) (EDUNIT-GAP N))))
+			      (PUT N))))))))
+      (MAKE-EDFILE :PATH PATH :FORMAT (EDFILE-FORMAT FILE)
+		   :FOOT (COND ((STRING= (EDFILE-FOOT FILE) "")
+				(JOIN-TEXT PENDING
+					   ;; End with a newline
+					   (COND ((> (LENGTH (SPACE)) 1)
+						  (STRING #\Newline)))))
+			       (T (JOIN-TEXT PENDING (EDFILE-FOOT FILE))))
+		   :UNITS (NREVERSE RESULT)))))
+
+;; The text that is in the file now, or NIL if it does not exist
+(DEFUN TEXT-ON-DISK (FILE)
+  (WITH-OPEN-FILE (S (EDFILE-PATH FILE) :IF-DOES-NOT-EXIST NIL
+		     :EXTERNAL-FORMAT (EDFILE-FORMAT FILE))
+    (AND S
+	 (READ-ALL S))))
+
+;; Write FILE.  Returns true, or NIL if that was not possible.
+(DEFUN SAVE-FILE (FILE)
+  (LET* ((PATH (EDFILE-PATH FILE))
+	 (DISK (TEXT-ON-DISK FILE))
+	 (LOST (MAPCAN #'(LAMBDA (U)
+			   (AND (UNIT-CHANGED U PATH)
+				(CONDITIONAL-TEXT-P (EDUNIT-TEXT U))
+				(LIST (DEFINITION-SPEC (CAAR (EDUNIT-DEFS U))))))
+		       (EDFILE-UNITS FILE))))
+    (COND ((NOT (COND (DISK (STRING= DISK (FILE-TEXT FILE)))
+		      ;; A new file
+		      (T (NULL (EDFILE-UNITS FILE)))))
+	   (EDSAY PATH " HAS BEEN CHANGED BY SOMETHING ELSE - NOT WRITTEN")
+	   NIL)
+	  ((AND LOST
+		(PROGN
+		  (FORMAT *QUERY-IO* "~&~A~%THESE WERE CHANGED, AND HAVE #+, #- OR #. WHICH WOULD BE LOST:~%~{  ~S~%~}"
+			  PATH LOST)
+		  (NOT (EDASK "WRITE IT ANYWAY?"))))
+	   (EDSAY PATH " NOT WRITTEN")
+	   NIL)
+	  (T (LET* ((NEW (HANDLER-CASE (UPDATED-FILE FILE)
+			   (ERROR (C)
+			     (EDSAY PATH " NOT WRITTEN: " C)
+			     (RETURN-FROM SAVE-FILE NIL))))
+		    (TEXT (FILE-TEXT NEW)))
+	       (WITH-OPEN-FILE (S PATH :DIRECTION :OUTPUT :IF-EXISTS :SUPERSEDE
+				  :IF-DOES-NOT-EXIST :CREATE
+				  :EXTERNAL-FORMAT (EDFILE-FORMAT FILE))
+		 (WRITE-STRING TEXT S))
+	       (REGISTER-FILE NEW NIL)
+	       T)))))
+
+;; Write all files in which something has changed.  Returns a list of them.
+(DEFUN SAVEFILES ()
+  (LET ((SAVED NIL))
+    (DOLIST (F (ALL-FILES))
+      (AND (OR (NEW-DEFINITIONS F)
+	       (SOME #'(LAMBDA (U) (UNIT-CHANGED U (EDFILE-PATH F)))
+		     (EDFILE-UNITS F)))
+	   (SAVE-FILE F)
+	   (PUSH (EDFILE-PATH F) SAVED)))
+    (NREVERSE SAVED)))
 
 #+:sbcl (defmacro save-image (file) `(sb-ext:save-lisp-and-die ,file))
 #+:clisp (defmacro save-image (file) `(ext:saveinitmem ,file))

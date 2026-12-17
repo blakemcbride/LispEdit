@@ -487,6 +487,42 @@ Definitions:
 	  define it anyway.  If so, its existing instances can't be used any
 	  more.
 
+Files:
+
+	The editor knows what is in each file that was read with LOAD or
+	written with MAKEFILE, so it can bring the files up to date:
+
+	(FILES?)         Prints what was changed, is new, or was removed in
+	                 each file since then, which definitions are in no
+	                 file, and what was not recorded.  Value = a list of
+	                 the files that have changes.
+	(SAVEFILES)      Writes these files.  Value = a list of them.
+	(ADDTOFILE d file)
+	                 Puts the definitions d (as for DELDEF) into file, or
+	                 moves them there.  SAVEFILES will write it.  file may
+	                 be new, or one that was loaded.
+
+	SAVEFILES replaces only the definitions that were changed.  All other
+	text in the file stays exactly as it is, including layout, other
+	forms, and forms skipped by #+ or #-.  A new definition goes to the
+	end, or before the first changed one that needs it.  If the
+	definitions of its package are in more than one file, use ADDTOFILE
+	to tell where it goes.
+
+	A file is not written if
+
+	- it was changed by something else, such as another editor.  LOAD it
+	  again; but that replaces your changes to the same definitions.
+	- there was an error when it was loaded.
+	- a changed definition has #+, #- or #. in it, unless you agree to
+	  lose that.  The editor only sees what Lisp has read.
+
+	Not tracked are values set with SETQ, DEFPACKAGE forms, and other
+	forms that are not definitions.
+
+	MAKEFILE is different: it writes a whole package anew.  If the
+	definitions are already in other files, it only makes a copy.
+
 Comments:
 
 	LOAD keeps the comments of a file.  Inside a definition they are
@@ -499,7 +535,8 @@ Comments:
 	To add one, insert such a list, e.g. (A (* "text")).  They count as
 	elements, so numbers like 3 or (3 e1) must include them.  They are
 	removed from what is evaluated.  MAKEFILE writes them with ; and ;;
-	but chooses the indentation itself.
+	but chooses the indentation itself.  (SAVEFILES does so only in the
+	definitions that were changed.)
 
 	Comments before a definition, and behind it on the same line, are
 	kept with it, but the editor does not show them.
